@@ -24,7 +24,7 @@ pub fn content() -> impl IntoElement {
         .border_color(|| theme::line(true))
         .window_drag(true)
         .child(
-            text("轻传 · 图鉴")
+            text("渡鸦 · 图鉴")
                 .text_size(px(18.0))
                 .text_color(|| theme::text_color(true)),
         )

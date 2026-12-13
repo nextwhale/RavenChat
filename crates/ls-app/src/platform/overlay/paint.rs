@@ -43,7 +43,7 @@ pub struct Scene {
 impl Default for Scene {
     fn default() -> Self {
         Self {
-            skin: Skin::Kangaroo,
+            skin: Skin::Raven,
             mood: Mood::Idle,
             phase: 0.0,
             badge: false,

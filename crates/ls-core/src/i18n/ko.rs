@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "라이트센드",
+    app_name: "레이븐",
     tray_open_panel: "패널 열기",
     tray_qr: "QR 코드 보기",
     tray_pet: "데스크톱 펫",
     tray_pause: "받기 일시정지",
     tray_autostart: "시작 시 자동 실행",
-    tray_quit: "라이트센드 종료",
+    tray_quit: "레이븐 종료",
     tab_favorites: "즐겨찾기",
     tab_others: "기타",
     empty_favorites: "즐겨찾기한 연락처가 없습니다",
@@ -27,6 +27,7 @@ pub const TR: Tr = Tr {
     skin_kangaroo: "캥거루",
     skin_whale: "고래",
     skin_boat: "하늘배",
+    skin_raven: "레이븐",
     page_recent: "최근",
     page_qr: "스캔",
     page_setup: "설정",

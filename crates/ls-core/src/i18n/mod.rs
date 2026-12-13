@@ -69,6 +69,7 @@ tr_fields!(
     skin_kangaroo,
     skin_whale,
     skin_boat,
+    skin_raven,
     page_recent,
     page_qr,
     page_setup,

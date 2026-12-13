@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "轻传",
+    app_name: "渡鸦",
     tray_open_panel: "打开面板",
     tray_qr: "显示二维码",
     tray_pet: "桌面宠物",
     tray_pause: "暂停接收",
     tray_autostart: "开机自启",
-    tray_quit: "退出轻传",
+    tray_quit: "退出渡鸦",
     tab_favorites: "已收藏",
     tab_others: "其它",
     empty_favorites: "还没有收藏的联系人",
@@ -27,6 +27,7 @@ pub const TR: Tr = Tr {
     skin_kangaroo: "袋鼠",
     skin_whale: "鲸鱼",
     skin_boat: "飞舟",
+    skin_raven: "渡鸦",
     page_recent: "最近",
     page_qr: "扫码",
     page_setup: "设置",

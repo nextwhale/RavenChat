@@ -4,6 +4,7 @@ use std::f32::consts::TAU;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skin {
+    Raven,
     Kangaroo,
     Whale,
     Boat,
@@ -11,11 +12,12 @@ pub enum Skin {
 
 impl Skin {
     #[cfg(test)]
-    pub const ALL: [Skin; 3] = [Skin::Kangaroo, Skin::Whale, Skin::Boat];
+    pub const ALL: [Skin; 4] = [Skin::Raven, Skin::Kangaroo, Skin::Whale, Skin::Boat];
 
     /// 写进 `settings.json` 的 `pet_skin`
     pub fn key(self) -> &'static str {
         match self {
+            Skin::Raven => "raven",
             Skin::Kangaroo => "kangaroo",
             Skin::Whale => "whale",
             Skin::Boat => "boat",
@@ -24,9 +26,10 @@ impl Skin {
 
     pub fn from_key(key: &str) -> Skin {
         match key {
+            "kangaroo" => Skin::Kangaroo,
             "whale" => Skin::Whale,
             "boat" => Skin::Boat,
-            _ => Skin::Kangaroo,
+            _ => Skin::Raven,
         }
     }
 }
@@ -69,6 +72,7 @@ pub fn pose(skin: Skin, mood: Mood, t: f32) -> Pose {
     };
 
     let lift = match skin {
+        Skin::Raven => 1.05,
         Skin::Kangaroo => 1.0,
         Skin::Whale => 1.3,
         Skin::Boat => 1.15,
@@ -126,7 +130,7 @@ mod tests {
         for skin in Skin::ALL {
             assert_eq!(Skin::from_key(skin.key()), skin);
         }
-        assert_eq!(Skin::from_key("unknown"), Skin::Kangaroo);
+        assert_eq!(Skin::from_key("unknown"), Skin::Raven);
     }
 
     #[test]

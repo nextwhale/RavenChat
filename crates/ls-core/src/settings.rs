@@ -15,7 +15,7 @@ pub struct Settings {
     pub lang_override: Option<String>,
     pub download_dir: PathBuf,
     pub pet_enabled: bool,
-    /// "kangaroo" | "whale" | "boat"
+    /// "raven" | "kangaroo" | "whale" | "boat"
     pub pet_skin: String,
     pub pet_position: Option<(f32, f32)>,
     pub dark: bool,
@@ -45,7 +45,7 @@ impl Default for Settings {
             lang_override: None,
             download_dir: default_download_dir(),
             pet_enabled: true,
-            pet_skin: "kangaroo".to_string(),
+            pet_skin: "raven".to_string(),
             pet_position: None,
             dark: true,
             accepting: true,
@@ -87,9 +87,11 @@ fn legacy_app_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
 
     if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(&appdata).join("LightSend"));
         dirs.push(PathBuf::from(appdata).join("轻传"));
     }
 
+    dirs.push(home().join(".LightSend"));
     dirs.push(home().join(".轻传"));
     dirs
 }
@@ -164,7 +166,12 @@ pub fn default_download_dir() -> PathBuf {
 pub fn legacy_download_dirs() -> Vec<PathBuf> {
     let downloads = home().join("Downloads");
 
-    vec![downloads.join("LightSend"), downloads.join("轻传")]
+    vec![
+        downloads.join("LightSend"),
+        downloads.join("LightSend").join("received"),
+        downloads.join("轻传"),
+        downloads.join("轻传").join("received"),
+    ]
 }
 
 /// 图片消息缓存目录：收件目录 received 的相邻文件夹 `../cache/imgs`

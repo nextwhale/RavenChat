@@ -58,7 +58,7 @@ pub fn Root() -> impl IntoElement {
                     32,
                     crate::logo::raster(32, icon_color, unread > 0),
                 ))
-                .tooltip("轻传 · 内网互传")
+                .tooltip("渡鸦 · 内网互传")
                 .menu([
                     MenuItem::new(t.tray_qr).on_select(move || {
                         scan_state.page.set(crate::state::Page::Qr);
@@ -595,11 +595,12 @@ fn pump(s: &Rc<State>) {
 
                 if cmd == 1 {
                     show_panel(s);
-                } else if (10..13).contains(&cmd) {
+                } else if (10..14).contains(&cmd) {
                     let skin = match cmd {
-                        11 => crate::pet::Skin::Whale,
-                        12 => crate::pet::Skin::Boat,
-                        _ => crate::pet::Skin::Kangaroo,
+                        11 => crate::pet::Skin::Kangaroo,
+                        12 => crate::pet::Skin::Whale,
+                        13 => crate::pet::Skin::Boat,
+                        _ => crate::pet::Skin::Raven,
                     };
 
                     s.set_skin(skin);

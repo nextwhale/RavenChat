@@ -1,6 +1,6 @@
 [package]
 name = "ls-core"
-description = "轻传网络内核：发现、传输、信任、会话持久化"
+description = "渡鸦网络内核：发现、传输、信任、会话持久化"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

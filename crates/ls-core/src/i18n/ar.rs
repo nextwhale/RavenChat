@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "لايت سِند",
+    app_name: "رافن",
     tray_open_panel: "فتح اللوحة",
     tray_qr: "إظهار رمز QR",
     tray_pet: "الحيوان المكتبي",
     tray_pause: "إيقاف الاستقبال مؤقتًا",
     tray_autostart: "التشغيل مع النظام",
-    tray_quit: "الخروج من لايت سِند",
+    tray_quit: "الخروج من رافن",
     tab_favorites: "المفضلة",
     tab_others: "أخرى",
     empty_favorites: "لا توجد جهات اتصال محفوظة بعد",
@@ -27,6 +27,7 @@ pub const TR: Tr = Tr {
     skin_kangaroo: "كنغر",
     skin_whale: "حوت",
     skin_boat: "قارب طائر",
+    skin_raven: "غراب",
     page_recent: "الأحدث",
     page_qr: "مسح",
     page_setup: "الإعدادات",

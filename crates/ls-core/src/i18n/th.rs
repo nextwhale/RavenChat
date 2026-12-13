@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "ไลท์เซนด์",
+    app_name: "เรเวน",
     tray_open_panel: "เปิดแผง",
     tray_qr: "แสดงคิวอาร์โค้ด",
     tray_pet: "สัตว์เลี้ยงบนเดสก์ท็อป",
     tray_pause: "หยุดรับชั่วคราว",
     tray_autostart: "เริ่มพร้อมระบบ",
-    tray_quit: "ออกจากไลท์เซนด์",
+    tray_quit: "ออกจากเรเวน",
     tab_favorites: "รายการโปรด",
     tab_others: "อื่น ๆ",
     empty_favorites: "ยังไม่มีรายชื่อที่บันทึกไว้",
@@ -27,6 +27,7 @@ pub const TR: Tr = Tr {
     skin_kangaroo: "จิงโจ้",
     skin_whale: "วาฬ",
     skin_boat: "เรือเหาะ",
+    skin_raven: "อีกา",
     page_recent: "ล่าสุด",
     page_qr: "สแกน",
     page_setup: "ตั้งค่า",

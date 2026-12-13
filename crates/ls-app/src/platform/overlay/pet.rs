@@ -50,6 +50,15 @@ const BROW: Rgba = (107, 69, 38, 204);
 const PADDLE_FILL: Rgba = (138, 90, 52, 89);
 const PADDLE_STICK: Rgba = (0xf4, 0xe7, 0xd3, 0xff);
 
+/* ---------- 渡鸦 ---------- */
+const RAVEN_TOP: Rgba = (0x3d, 0x44, 0x56, 0xff);
+const RAVEN_BOTTOM: Rgba = (0x1b, 0x1f, 0x2c, 0xff);
+const RAVEN_DEEP: Rgba = (0x14, 0x17, 0x22, 0xff);
+const RAVEN_BELLY: Rgba = (104, 114, 138, 198);
+const BEAK_AMBER: Rgba = (0xf5, 0x9e, 0x0b, 0xff);
+const BEAK_DARK: Rgba = (0xd9, 0x77, 0x06, 0xff);
+const RAVEN_BLUSH: Rgba = (129, 140, 180, 120);
+
 /* ---------- 未读红点 ---------- */
 const BADGE: Rgba = (0xef, 0x44, 0x44, 0xff);
 const BADGE_RING: Rgba = (0x16, 0x19, 0x20, 0xff);
@@ -62,10 +71,113 @@ pub fn draw(pixmap: &mut Pixmap, skin: Skin, pose: &Pose, base: Transform) {
     );
 
     match skin {
+        Skin::Raven => raven(pixmap, pose, root),
         Skin::Kangaroo => kangaroo(pixmap, pose, root),
         Skin::Whale => whale(pixmap, pose, root),
         Skin::Boat => boat(pixmap, pose, root),
     }
+}
+
+/* ---------- 渡鸦 ---------- */
+
+fn raven(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
+    // 尾羽：两片，绕根部摆动
+    let tail = mul(root, rotate_about(32.0, 68.0, pose.tail));
+    fill(
+        pixmap,
+        &curved(
+            (34.0, 66.0),
+            &[
+                [26.0, 64.0, 16.0, 68.0, 11.0, 74.0],
+                [18.0, 80.0, 28.0, 78.0, 36.0, 72.0],
+            ],
+        ),
+        RAVEN_DEEP,
+        tail,
+    );
+    fill(
+        pixmap,
+        &curved(
+            (34.0, 70.0),
+            &[
+                [25.0, 70.0, 15.0, 76.0, 10.0, 84.0],
+                [19.0, 89.0, 30.0, 84.0, 37.0, 76.0],
+            ],
+        ),
+        RAVEN_DEEP,
+        tail,
+    );
+
+    // 爪子
+    fill(pixmap, &oval(39.0, 84.0, 5.5, 2.8), BEAK_DARK, root);
+    fill(pixmap, &oval(57.0, 84.0, 5.5, 2.8), BEAK_DARK, root);
+
+    // 身体：蛋形，上窄下宽
+    fill_gradient(
+        pixmap,
+        &curved(
+            (48.0, 30.0),
+            &[
+                [62.0, 30.0, 74.0, 44.0, 74.0, 58.0],
+                [74.0, 74.0, 62.0, 82.0, 48.0, 82.0],
+                [34.0, 82.0, 22.0, 74.0, 22.0, 58.0],
+                [22.0, 44.0, 34.0, 30.0, 48.0, 30.0],
+            ],
+        ),
+        ((48.0, 30.0), (48.0, 82.0)),
+        (RAVEN_TOP, RAVEN_BOTTOM),
+        root,
+    );
+
+    // 腹羽
+    fill(pixmap, &oval(48.0, 64.0, 15.0, 11.5), RAVEN_BELLY, root);
+
+    // 翅膀：贴在体侧，随情绪扑扇
+    fill(
+        pixmap,
+        &curved(
+            (28.0, 48.0),
+            &[
+                [18.0, 42.0, 11.0, 50.0, 13.0, 60.0],
+                [15.0, 69.0, 24.0, 70.0, 31.0, 62.0],
+                [33.0, 55.0, 32.0, 50.0, 28.0, 48.0],
+            ],
+        ),
+        RAVEN_DEEP,
+        mul(root, rotate_about(27.0, 56.0, pose.ear)),
+    );
+    fill(
+        pixmap,
+        &curved(
+            (68.0, 48.0),
+            &[
+                [78.0, 42.0, 85.0, 50.0, 83.0, 60.0],
+                [81.0, 69.0, 72.0, 70.0, 65.0, 62.0],
+                [63.0, 55.0, 64.0, 50.0, 68.0, 48.0],
+            ],
+        ),
+        RAVEN_DEEP,
+        mul(root, rotate_about(69.0, 56.0, -pose.ear)),
+    );
+
+    // 眼睛：白底 + 深瞳 + 高光，眨眼纵向压扁
+    let left = squash(root, 40.0, 39.0, 1.0 - pose.blink * 0.85);
+    fill(pixmap, &oval(40.0, 39.0, 4.6, 5.0), SNOW, left);
+    fill(pixmap, &circle(40.6, 40.0, 2.3), NIGHT, left);
+    fill(pixmap, &circle(39.5, 37.8, 0.9), (255, 255, 255, 255), left);
+
+    let right = squash(root, 56.0, 39.0, 1.0 - pose.blink * 0.85);
+    fill(pixmap, &oval(56.0, 39.0, 4.6, 5.0), SNOW, right);
+    fill(pixmap, &circle(56.6, 40.0, 2.3), NIGHT, right);
+    fill(pixmap, &circle(55.5, 37.8, 0.9), (255, 255, 255, 255), right);
+
+    // 喙：琥珀色小三角 + 下喙影
+    fill(pixmap, &triangle((48.0, 41.0), (53.0, 47.5), (43.0, 47.5)), BEAK_AMBER, root);
+    fill(pixmap, &triangle((48.0, 47.5), (52.0, 50.5), (44.0, 50.5)), BEAK_DARK, root);
+
+    // 腮红
+    fill(pixmap, &oval(34.5, 47.0, 3.6, 2.4), RAVEN_BLUSH, root);
+    fill(pixmap, &oval(61.5, 47.0, 3.6, 2.4), RAVEN_BLUSH, root);
 }
 
 /* ---------- 袋鼠 ---------- */

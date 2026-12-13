@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "LightSend",
+    app_name: "Raven",
     tray_open_panel: "Ouvrir le panneau",
     tray_qr: "Afficher le QR code",
     tray_pet: "Mascotte du bureau",
     tray_pause: "Suspendre la réception",
     tray_autostart: "Lancer au démarrage",
-    tray_quit: "Quitter LightSend",
+    tray_quit: "Quitter Raven",
     tab_favorites: "Favoris",
     tab_others: "Autres",
     empty_favorites: "Aucun contact enregistré",
@@ -27,6 +27,7 @@ pub const TR: Tr = Tr {
     skin_kangaroo: "Kangourou",
     skin_whale: "Baleine",
     skin_boat: "Navire",
+    skin_raven: "Corbeau",
     page_recent: "Récents",
     page_qr: "Scanner",
     page_setup: "Réglages",

@@ -253,7 +253,7 @@ fn run_window() {
     unsafe {
         let instance = GetModuleHandleW(null());
         let class = wide("ls-overlay");
-        let title = wide("轻传");
+        let title = wide("渡鸦");
 
         let atom = RegisterClassExW(&WNDCLASSEXW {
             cb_size: size_of::<WNDCLASSEXW>() as u32,
@@ -697,6 +697,7 @@ fn show_pet_menu(hwnd: isize) {
         AppendMenuW(menu, MF_STRING, CMD_MAIN as usize, wide("主窗口").as_ptr());
 
         let skins = [
+            (crate::pet::Skin::Raven, "渡鸦"),
             (crate::pet::Skin::Kangaroo, "袋鼠"),
             (crate::pet::Skin::Whale, "鲸鱼"),
             (crate::pet::Skin::Boat, "小船"),

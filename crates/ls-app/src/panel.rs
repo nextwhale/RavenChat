@@ -1587,6 +1587,7 @@ fn setup(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
             view()
                 .flex_row()
                 .gap(px(6.0))
+                .child(skin_choice(t.skin_raven, Skin::Raven, s.clone()))
                 .child(skin_choice(t.skin_kangaroo, Skin::Kangaroo, s.clone()))
                 .child(skin_choice(t.skin_whale, Skin::Whale, s.clone()))
                 .child(skin_choice(t.skin_boat, Skin::Boat, s.clone())),
