@@ -90,6 +90,8 @@ struct Local {
     lbutton: bool,
     /// 有文件正在窗口上方拖动：期间禁止穿透，保证拖放命中测试能落到窗口
     drop_active: bool,
+    /// 双击的第二次按下已发过 DoubleClick：抬起时不再发 Click
+    suppress: bool,
     /// 文件拖到第几个头像上（高亮用）
     drag_hover: Option<usize>,
 }
@@ -136,8 +138,15 @@ define_class!(
         }
 
         #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, _event: &NSEvent) {
+        fn mouse_down(&self, event: &NSEvent) {
             begin_drag();
+
+            // 双击宠物 = 打开主窗口（与 Windows 的分层窗口一致）。
+            // AppKit 自己按系统双击时限 + 位移判 clickCount，不用手写计时
+            if event.clickCount() >= 2 {
+                LOCAL.with(|cell| cell.borrow_mut().suppress = true);
+                shared().events.push_back(Event::DoubleClick);
+            }
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -523,16 +532,24 @@ fn end_drag() {
         )
     };
 
-    let (dragging, moved, from, origin) = LOCAL.with(|cell| {
+    let (dragging, moved, from, origin, suppress) = LOCAL.with(|cell| {
         let mut local = cell.borrow_mut();
         let dragging = local.dragging;
         let moved = local.moved || !paint::is_click(local.drag_from, cursor);
+        let suppress = local.suppress;
         local.dragging = false;
         local.moved = moved;
-        (dragging, moved, local.drag_from, local.drag_origin)
+        local.suppress = false;
+        (dragging, moved, local.drag_from, local.drag_origin, suppress)
     });
 
     if !dragging {
+        return;
+    }
+
+    // 双击的抬起：按下时已发过 DoubleClick，这里不再发 Click，
+    // 否则第一次单击展开的环会被第二次抬起立刻收起
+    if suppress && !moved {
         return;
     }
 
