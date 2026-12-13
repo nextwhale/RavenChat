@@ -5,7 +5,7 @@ use std::rc::Rc;
 use ls_core::i18n::tr;
 use nsh_core::prelude::*;
 
-use crate::panel::{ago, ellipsize, ellipsize_by};
+use crate::panel::{ago, ellipsize_by, ellipsize_row_name};
 use crate::state::{ConvRow, State};
 use crate::{theme, widgets};
 
@@ -98,9 +98,9 @@ fn row_view(row: ConvRow, dark: bool, on_open: impl Fn() + 'static) -> AnyElemen
                 .flex_1()
                 .gap(px(2.0))
                 .child(
-                    text(ellipsize(&name))
-                        .flex_1()
+                    text(ellipsize_row_name(&name))
                         .truncate()
+                        .line_height(px(16.0))
                         .text_size(px(theme::FS_SMALL))
                         .text_color(move || {
                             if online {
@@ -112,8 +112,8 @@ fn row_view(row: ConvRow, dark: bool, on_open: impl Fn() + 'static) -> AnyElemen
                 )
                 .child(
                     text(preview)
-                        .flex_1()
                         .truncate()
+                        .line_height(px(15.0))
                         .text_size(px(theme::FS_SMALL - 1.0))
                         .text_color(|| theme::muted()),
                 ),

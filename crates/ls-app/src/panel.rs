@@ -442,7 +442,7 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                     ),
                 ))
                 .child(
-                    text(ellipsize(&name))
+                    text(ellipsize_by(&name, 110.0))
                         .flex_1()
                         .truncate()
                         .text_size(px(theme::FS_SMALL + 1.0))
@@ -1242,6 +1242,28 @@ pub(crate) fn ellipsize_by(name: &str, budget: f32) -> String {
     out
 }
 
+/// 列表行的名字省略：行内可用约 204（面板 300 − 滚动 p8×2 − 行 px6×2 −
+/// 头像 28 − gap8），留余量取 192；字号 FS_SMALL(12) 的字宽比 13px 小一档
+pub(crate) fn ellipsize_row_name(name: &str) -> String {
+    let mut used = 0.0;
+    let mut out = String::new();
+
+    for ch in name.chars() {
+        let width = if ch.is_ascii() { 5.7 } else { 10.2 };
+
+        if used + width > 192.0 {
+            out.push('…');
+
+            return out;
+        }
+
+        used += width;
+        out.push(ch);
+    }
+
+    out
+}
+
 /// 与 `ellipsize_by` 一致的字宽估算，供气泡宽度测试复用
 #[cfg(test)]
 pub(crate) fn text_width(text: &str) -> f32 {
@@ -1276,6 +1298,19 @@ mod tests {
         let cut = ellipsize("office-desktop-01");
 
         assert!(cut.chars().count() > 8, "{cut}");
+    }
+
+    #[test]
+    fn row_names_use_the_whole_line_before_ellipsis() {
+        // 列表行可用约 204px：13 个字符的常见设备名必须完整显示
+        let medium = "晓伟的 MacBook Pro";
+        assert_eq!(ellipsize_row_name(medium), medium);
+
+        // 25 个中文（约 255px）超过预算才截断
+        let long = "一二三四五六七八九十一二三四五六七八九十一二三四五";
+        let cut = ellipsize_row_name(long);
+        assert!(cut.ends_with('…'), "{cut}");
+        assert!(cut.chars().count() >= 18, "{cut}");
     }
 
     #[test]

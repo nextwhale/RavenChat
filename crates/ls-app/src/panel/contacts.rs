@@ -257,9 +257,11 @@ fn row(peer: &Device, dark: bool, on_open: impl Fn() + 'static) -> impl IntoElem
                 .flex_1()
                 .gap(px(1.0))
                 .child(
-                    text(ellipsize(&name))
-                        .flex_1()
+                    text(crate::panel::ellipsize_row_name(&name))
                         .truncate()
+                        // 行高给足：默认按字体自然行高，12px 中文在 mac 上
+                        // 升部+降部约 14.3，不留余量会被裁掉下沿
+                        .line_height(px(16.0))
                         .text_size(px(theme::FS_SMALL))
                         .text_color(move || {
                             if online {
@@ -269,11 +271,11 @@ fn row(peer: &Device, dark: bool, on_open: impl Fn() + 'static) -> impl IntoElem
                             }
                         }),
                 )
-                // IP 小字：与名字同宽（flex_1），IPv6 过长单行省略
+                // IP 小字：与名字同宽，IPv6 过长单行省略
                 .child(
                     text(ip)
-                        .flex_1()
                         .truncate()
+                        .line_height(px(12.0))
                         .text_size(px(9.0))
                         .text_color(|| theme::muted()),
                 ),
