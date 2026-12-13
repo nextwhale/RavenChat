@@ -29,6 +29,8 @@ pub struct Settings {
     pub crypto_pk: String,
     /// 内置头像编号（1..=20）；0 = 用昵称首字符当头像
     pub avatar_id: u8,
+    /// 主面板钉住：不随失焦自动收起
+    pub panel_pinned: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +56,7 @@ impl Default for Settings {
             crypto_sk: String::new(),
             crypto_pk: String::new(),
             avatar_id: 0,
+            panel_pinned: false,
         }
     }
 }
@@ -162,6 +165,34 @@ pub fn legacy_download_dirs() -> Vec<PathBuf> {
     let downloads = home().join("Downloads");
 
     vec![downloads.join("LightSend"), downloads.join("轻传")]
+}
+
+/// 图片消息缓存目录：收件目录 received 的相邻文件夹 `../cache/imgs`
+pub fn image_cache_dir(download_dir: &Path) -> PathBuf {
+    download_dir
+        .parent()
+        .unwrap_or(download_dir)
+        .join("cache")
+        .join("imgs")
+}
+
+/// 常见图片扩展名；命中即按图片消息收发
+pub fn is_image_ext(name: &str) -> bool {
+    let Some(ext) = name.rsplit_once('.').map(|(_, ext)| ext) else {
+        return false;
+    };
+
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+    )
+}
+
+/// 该路径是不是图片文件
+pub fn is_image_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_image_ext)
 }
 
 /// 进程内只生成一次：`Settings::default()` 被多处调用时保持同一个身份

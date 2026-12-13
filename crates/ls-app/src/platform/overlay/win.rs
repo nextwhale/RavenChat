@@ -24,6 +24,8 @@ const WS_EX_LAYERED: u32 = 0x0008_0000;
 const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const WS_EX_TOPMOST: u32 = 0x0000_0008;
+/// 点宠物不抢前台：面板开着时点宠物不会把面板「失焦收起」
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const GWL_EXSTYLE: i32 = -20;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOMOVE: u32 = 0x0002;
@@ -125,6 +127,10 @@ struct Local {
     /// 当前窗口矩形边长（物理像素）：必须跟住分层表面，否则矩形外的像素点不到、
     /// OLE 拖放的命中测试也找不到窗口
     rect_side: i32,
+    /// 上一次左键点宠物的时间与位置（物理像素）：双击检测用
+    last_click: Option<(u32, i32, i32)>,
+    /// 双击的第二次按下已发过 DoubleClick：抬起时不再发 Click
+    suppress: bool,
 }
 
 impl Default for Local {
@@ -149,6 +155,8 @@ impl Default for Local {
             drag_hover: None,
             drop_active: false,
             rect_side: 0,
+            last_click: None,
+            suppress: false,
         }
     }
 }
@@ -281,7 +289,7 @@ fn run_window() {
         // TOOLWINDOW：任务栏与 Alt+Tab 都不显示宠物窗口（拖放靠上面的
         // RegisterDragDrop 接收，不受这个样式影响）
         let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
@@ -342,11 +350,8 @@ extern "system" fn wnd_proc(hwnd: isize, message: u32, wparam: usize, lparam: is
         }
         WM_RBUTTONUP => {
             unsafe { ReleaseCapture() };
-            let cursor = cursor_pos();
-            push(Event::RightClick {
-                x: cursor.0 as f32,
-                y: cursor.1 as f32,
-            });
+            // 右键弹原生菜单：主窗口 / 主题（皮肤子菜单），选择经 MenuAction 回主线程
+            show_pet_menu(hwnd);
         }
         WM_DESTROY => unsafe {
             RevokeDragDrop(hwnd);
@@ -519,6 +524,33 @@ fn begin_drag(hwnd: isize) {
         local.drag_from = cursor;
         local.drag_origin = pos;
         local.moved = false;
+
+        // 双击检测在**第二次按下**：两次按下在系统双击时限内、屏幕位移
+        // ≤14px（环形展开会把窗口挪位 122px，窗口坐标不可靠，必须用屏幕
+        // 坐标）。双击立即打开主窗口，后续的抬起不再发 Click
+        let now = unsafe { GetTickCount() };
+        let hit = local
+            .last_click
+            .is_some_and(|(tick, x, y)| {
+                now.wrapping_sub(tick) <= unsafe { GetDoubleClickTime() }
+                    && (cursor.0 - x).abs() <= 14
+                    && (cursor.1 - y).abs() <= 14
+            });
+
+        if hit {
+            log::info!("宠物：双击 → 打开主窗口");
+            push(Event::DoubleClick);
+            local.last_click = None;
+            local.suppress = true;
+        } else {
+            let gap = local
+                .last_click
+                .map(|(tick, _, _)| now.wrapping_sub(tick))
+                .unwrap_or(u32::MAX);
+            log::info!("宠物：按下（距上次按下 {gap}ms）");
+            local.last_click = Some((now, cursor.0, cursor.1));
+            local.suppress = false;
+        }
     });
 }
 
@@ -573,6 +605,19 @@ fn end_drag(hwnd: isize) {
         return;
     }
 
+    // 双击的抬起：按下时已经发过 DoubleClick，这里不再发任何事件
+    let suppress = LOCAL.with(|cell| {
+        let mut local = cell.borrow_mut();
+        let suppress = local.suppress;
+
+        local.suppress = false;
+        suppress
+    });
+
+    if suppress {
+        return;
+    }
+
     let cursor = cursor_pos();
     let (pos, scale, ring, bubble) = {
         let state = shared();
@@ -617,6 +662,7 @@ fn end_drag(hwnd: isize) {
 
     if let Some(ring) = ring {
         if let Some(index) = paint::avatar_hit(ring.peers.len(), local_x, local_y) {
+            log::info!("宠物：点头像 {index}");
             push(Event::PeerClicked(index));
 
             return;
@@ -624,12 +670,69 @@ fn end_drag(hwnd: isize) {
     }
 
     if bubble && paint::bubble_hit(local_x, local_y) {
+        log::info!("宠物：点气泡");
         push(Event::BubbleClick);
 
         return;
     }
 
     push(Event::Click);
+}
+
+/// 宠物右键菜单：原生 HMENU 弹层，自带悬停展开子菜单与当前皮肤勾选
+fn show_pet_menu(hwnd: isize) {
+    const CMD_MAIN: u32 = 1;
+    const CMD_SKIN: u32 = 10;
+    const MF_STRING: u32 = 0x0000_0000;
+    const MF_POPUP: u32 = 0x0000_0010;
+    const MF_CHECKED: u32 = 0x0000_0008;
+    const TPM_RIGHTBUTTON: u32 = 0x0002;
+    const TPM_RETURNCMD: u32 = 0x0100;
+
+    unsafe {
+        // TrackPopupMenu 需要前台窗口才能在点别处时自动收起
+        SetForegroundWindow(hwnd);
+
+        let menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, CMD_MAIN as usize, wide("主窗口").as_ptr());
+
+        let skins = [
+            (crate::pet::Skin::Kangaroo, "袋鼠"),
+            (crate::pet::Skin::Whale, "鲸鱼"),
+            (crate::pet::Skin::Boat, "小船"),
+        ];
+        let current = shared().scene.skin;
+        let sub = CreatePopupMenu();
+
+        for (index, (skin, name)) in skins.iter().enumerate() {
+            let flags = MF_STRING | if *skin == current { MF_CHECKED } else { 0 };
+
+            AppendMenuW(
+                sub,
+                flags,
+                (CMD_SKIN + index as u32) as usize,
+                wide(name).as_ptr(),
+            );
+        }
+
+        AppendMenuW(menu, MF_POPUP | MF_STRING, sub as usize, wide("主题").as_ptr());
+
+        let (x, y) = cursor_pos();
+        let cmd = TrackPopupMenuEx(
+            menu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD,
+            x,
+            y,
+            hwnd,
+            null_mut(),
+        );
+        DestroyMenu(menu);
+        PostMessageW(hwnd, 0x0000, 0, 0); // WM_NULL：收掉菜单的前台状态
+
+        if cmd != 0 {
+            push(Event::MenuAction(cmd as u32));
+        }
+    }
 }
 
 fn push(event: Event) {
@@ -761,7 +864,14 @@ fn release_dib(local: &mut Local) {
         }
     }
 
+    // 表面尺寸变化（环形展开/收起）会走到这里：交互状态要保留，
+    // 否则每次单击后环形一开，双击记录就被清掉、永远配不上对
+    let last_click = local.last_click;
+    let suppress = local.suppress;
+
     *local = Local::default();
+    local.last_click = last_click;
+    local.suppress = suppress;
 }
 
 fn dpi_scale(hwnd: isize) -> f32 {
@@ -1249,6 +1359,21 @@ unsafe extern "system" {
     ) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
     fn LoadCursorW(instance: isize, name: *const u16) -> isize;
+    fn GetTickCount() -> u32;
+    fn GetDoubleClickTime() -> u32;
+    fn SetForegroundWindow(hwnd: isize) -> i32;
+    fn CreatePopupMenu() -> isize;
+    fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+    fn TrackPopupMenuEx(
+        menu: isize,
+        flags: u32,
+        x: i32,
+        y: i32,
+        hwnd: isize,
+        reserved: *mut c_void,
+    ) -> i32;
+    fn DestroyMenu(menu: isize) -> i32;
+    fn PostMessageW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> i32;
 }
 
 #[link(name = "gdi32")]

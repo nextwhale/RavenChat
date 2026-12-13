@@ -14,6 +14,7 @@
 mod app;
 mod avatar;
 mod icons;
+mod imageview;
 mod logo;
 mod model;
 mod panel;
@@ -21,6 +22,7 @@ mod pet;
 mod platform;
 mod preview;
 mod qr;
+mod shell;
 mod state;
 mod theme;
 mod widgets;

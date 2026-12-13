@@ -37,9 +37,14 @@ pub use paint::{Bubble, Peer, Ring, Scene};
 pub enum Event {
     /// 点了一下宠物本体（展开 / 收起环形）
     Click,
+    /// 快速连点两下宠物本体：打开主窗口
+    DoubleClick,
     /// 点到未读气泡：打开消息面板
     BubbleClick,
+    /// 右键（macOS 后端还在用；Windows 在窗口线程直接弹原生菜单）
     RightClick { x: f32, y: f32 },
+    /// 宠物右键菜单的选项：1=主窗口，10..=12=宠物皮肤
+    MenuAction(u32),
     /// 拖动结束后的窗口左上角
     Moved { x: f32, y: f32 },
     /// 点中环形里第 n 个头像

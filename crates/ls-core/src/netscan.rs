@@ -9,7 +9,7 @@
 //! 走同一条处理路径，天然兼容。
 
 use std::collections::BTreeSet;
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -20,8 +20,10 @@ use if_addrs::IfAddr;
 /// /24 掩码：网段统一收敛到 /24 粒度（扫描成本可控，254 包一段）
 const NET24: u32 = 0xFFFF_FF00;
 
-/// 探测网关用的端口：路由器管理页几乎必开 80；本应用端口顺带命中「网关就是一台对端」
-const PROBE_PORTS: [u16; 2] = [80, DISCOVER_PORT];
+/// 探测网关用的端口：只认本应用端口的响应。
+/// 不用 80 —— 部分路由器/运营商会代答任意目的地址的 80 端口（透明代理/劫持），
+/// 会把整批 10.x/172.x 误判成网段存在；对无人监听的高端口代答 RST 则罕见得多。
+const PROBE_PORTS: [u16; 1] = [DISCOVER_PORT];
 
 /// 探测并发线程数与单个连接超时：约 5-10 秒扫完全部候选网关
 const PROBE_WORKERS: usize = 96;
@@ -96,7 +98,15 @@ pub fn route_segments(own: &BTreeSet<u32>) -> Vec<String> {
 
 #[cfg(windows)]
 fn parse_routes() -> Vec<u32> {
-    let Ok(output) = std::process::Command::new("route").args(["print", "-4"]).output() else {
+    use std::os::windows::process::CommandExt;
+
+    // GUI 程序拉起控制台子进程会闪黑框并抢走前台（面板失焦即收起），必须 NO_WINDOW
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(output) = std::process::Command::new("route")
+        .args(["print", "-4"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
         return Vec::new();
     };
 
@@ -232,18 +242,65 @@ fn candidate_gateways(own: &BTreeSet<u32>) -> Vec<Ipv4Addr> {
     out
 }
 
-/// 探测可达网段：候选网关的 80/本应用端口「连上或被拒」都算网关活着。
+/// 探测可达网段：
+/// 1. 路由表网段直接收编（系统确认可达，零误报）；
+/// 2. 网关探测只当线索——中间设备/运营商会代答任意私网地址的 SYN（RST），
+///    连接结果区分不了真假网关，所以存活网段还要对整段单播名片扫一遍，
+///    **真有对端回名片才算候选**（回名片 = 那里真跑着本应用）。
 /// 返回排除本机网段后的候选 /24 列表，升序。
-pub fn probe_segments(own: &[String]) -> Vec<String> {
+pub fn probe_segments(
+    own: &[String],
+    peer_ips: &dyn Fn() -> Vec<Ipv4Addr>,
+    announce_packet: &dyn Fn() -> Option<Vec<u8>>,
+) -> Vec<String> {
     let own_set: BTreeSet<u32> = own.iter().filter_map(|text| parse_subnet(text)).collect();
     let gateways = candidate_gateways(&own_set);
 
-    // 路由表候选直接收编，不用探测
     let mut found: BTreeSet<u32> = route_segments(&own_set)
         .into_iter()
         .filter_map(|text| parse_subnet(&text))
         .collect();
 
+    let alive = gateway_scan(&gateways);
+
+    if !alive.is_empty() {
+        if let Some(bytes) = announce_packet() {
+            if let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
+                for &net in &alive {
+                    for host in 1..=254u32 {
+                        let ip = Ipv4Addr::from(net | host);
+                        let _ = socket.send_to(&bytes, SocketAddr::from((ip, DISCOVER_PORT)));
+                    }
+                }
+
+                // 等对端回名片；回包落在本应用的发现线程，这里只看对端表的变化
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+        }
+    }
+
+    let before: BTreeSet<Ipv4Addr> = peer_ips().into_iter().collect();
+
+    for ip in peer_ips() {
+        if before.contains(&ip) {
+            continue;
+        }
+
+        let net = u32::from(ip) & NET24;
+
+        if own_set.contains(&net) || !is_private(Ipv4Addr::from(net)) {
+            continue;
+        }
+
+        found.insert(net);
+    }
+
+    found.remove(&0u32);
+    found.into_iter().map(format_subnet).collect()
+}
+
+/// 网关存活扫描：.1 上 53316「连上或被拒」都算存活线索（仅线索，需再验证）
+fn gateway_scan(gateways: &[Ipv4Addr]) -> BTreeSet<u32> {
     let total = gateways.len() * PROBE_PORTS.len();
     let next = AtomicUsize::new(0);
     let alive: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
@@ -261,8 +318,7 @@ pub fn probe_segments(own: &[String]) -> Vec<String> {
                 let port = PROBE_PORTS[index % PROBE_PORTS.len()];
                 let addr = SocketAddr::from((ip, port));
 
-                // 连上（有服务）或被拒（主机在、端口关）都证明网关存在；
-                // 超时/不可达多半是网段不通
+                // 连上（有服务）或被拒（主机在、端口关）都说明有东西应答
                 match TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) {
                     Ok(_) => {
                         if let Ok(mut set) = alive.lock() {
@@ -280,12 +336,7 @@ pub fn probe_segments(own: &[String]) -> Vec<String> {
         }
     });
 
-    if let Ok(set) = alive.lock() {
-        found.extend(set.iter().copied());
-    }
-
-    found.remove(&0u32);
-    found.into_iter().map(format_subnet).collect()
+    alive.lock().map(|set| set.clone()).unwrap_or_default()
 }
 
 #[cfg(test)]

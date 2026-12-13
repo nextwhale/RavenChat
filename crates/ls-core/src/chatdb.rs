@@ -22,6 +22,8 @@ pub struct StoredMessage {
     pub mid: String,
     pub file_name: Option<String>,
     pub file_path: Option<String>,
+    /// 图片消息的落盘路径（缩略图与预览用）；普通文件消息为空
+    pub img_path: Option<String>,
     pub reply_id: Option<i64>,
     pub reply_text: Option<String>,
     /// 被查看的 Unix 毫秒时刻；0 = 还没看过（阅后即焚从这里起算）
@@ -67,6 +69,8 @@ impl ChatDb {
         let _ = conn.execute_batch(
             "ALTER TABLE messages ADD COLUMN viewed_at INTEGER NOT NULL DEFAULT 0;",
         );
+        // 图片消息：老库补列（已存在时报错，忽略即可）
+        let _ = conn.execute_batch("ALTER TABLE messages ADD COLUMN img_path TEXT;");
 
         Ok(Self { conn })
     }
@@ -74,7 +78,7 @@ impl ChatDb {
     pub fn load(&self) -> rusqlite::Result<Vec<StoredMessage>> {
         let mut statement = self.conn.prepare(
             "SELECT id, peer_id, outgoing, text, at_ms, status, mid,
-                    file_name, file_path, reply_id, reply_text, viewed_at
+                    file_name, file_path, reply_id, reply_text, viewed_at, img_path
              FROM messages ORDER BY id ASC",
         )?;
 
@@ -97,6 +101,7 @@ impl ChatDb {
                     .get::<_, Option<String>>(10)?
                     .map(|text| super::crypto::storage_open(&text)),
                 viewed_at: row.get::<_, i64>(11).unwrap_or(0),
+                img_path: row.get::<_, Option<String>>(12).unwrap_or(None),
             })
         })?;
 
@@ -116,8 +121,8 @@ impl ChatDb {
         self.conn.execute(
             "INSERT OR REPLACE INTO messages
              (id, peer_id, outgoing, text, at_ms, status, mid,
-              file_name, file_path, reply_id, reply_text, viewed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+              file_name, file_path, reply_id, reply_text, viewed_at, img_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 message.id,
                 message.peer_id,
@@ -137,6 +142,7 @@ impl ChatDb {
                     .as_ref()
                     .map(|text| super::crypto::storage_seal(text)),
                 message.viewed_at,
+                message.img_path,
             ],
         )?;
 
@@ -185,6 +191,7 @@ mod tests {
             mid: format!("mid-{id}"),
             file_name: None,
             file_path: None,
+            img_path: None,
             reply_id: None,
             reply_text: None,
             viewed_at: 0,

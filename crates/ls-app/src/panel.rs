@@ -6,6 +6,7 @@ mod messages;
 use std::rc::Rc;
 
 use ls_core::i18n::{Lang, Tr, tr};
+use nsh_core::element::ImageSrc;
 use nsh_core::element::desktop::{popup_menu_at, MenuItem};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
@@ -216,11 +217,7 @@ fn body(s: Rc<State>) -> impl IntoElement {
         Page::Chat => chat(s, t, dark).into_element(),
         Page::Lang => lang_page(s, dark).into_element(),
         Page::Ttl => ttl_page(s, dark).into_element(),
-        Page::Subnets => {
-            // 每次进页都探测一遍候选；进行中不重复起线程
-            s.probe_subnets();
-            subnets_page(s, dark).into_element()
-        }
+        Page::Subnets => subnets_page(s, dark).into_element(),
     }
 }
 
@@ -234,6 +231,9 @@ fn header(s: Rc<State>) -> impl IntoElement {
     let tab = s.tab.get();
     let scan = s.clone();
     let setup = s.clone();
+    let pin_state = s.clone();
+    let pin_signal = s.pinned.clone();
+    let pin_toggle = s.clone();
     let profile = s.clone();
     let avatar_state = s.clone();
     let messages_state = s.clone();
@@ -250,11 +250,10 @@ fn header(s: Rc<State>) -> impl IntoElement {
             view()
                 .on_press(move || profile.page.set(Page::Profile))
                 .child(dynamic(move || {
-                    let name = avatar_state.name.get_untracked();
-
+                    // 必须 tracked 读取：选完头像这里要立即跟着变
                     widgets::avatar(
-                        name,
-                        avatar_state.avatar.get_untracked(),
+                        avatar_state.name.get(),
+                        avatar_state.avatar.get(),
                         26.0,
                         true,
                         dark,
@@ -287,6 +286,28 @@ fn header(s: Rc<State>) -> impl IntoElement {
         )
         // 中段弹性撑开：二维码、设置贴右缘
         .child(view().flex_1())
+        // 钉住面板：开着不随失焦收起；钉住时图钉亮品牌色
+        .child(
+            dynamic(move || {
+                let pinned = pin_state.pinned.get();
+                let color = if pinned {
+                    theme::brand()
+                } else {
+                    theme::muted()
+                };
+
+                // 在 dynamic 闭包体内克隆：外层 Fn 闭包不能把捕获变量 move 进内层闭包
+                let pin_read = pin_signal.clone();
+                let pin_click = pin_toggle.clone();
+
+                view()
+                    .p(px(2.0))
+                    .rounded(px(7.0))
+                    .window_drag(false)
+                    .on_press(move || pin_click.set_pinned(!pin_read.get_untracked()))
+                    .child(icons::icon(Icon::Pin, 18.0, color))
+            }),
+        )
         .child(
             view()
                 .p(px(2.0))
@@ -300,7 +321,7 @@ fn header(s: Rc<State>) -> impl IntoElement {
                 .p(px(2.0))
                 .rounded(px(7.0))
                 .window_drag(false)
-                .on_press(move || setup.page.set(Page::Setup))
+                .on_press(move || setup.toggle_setup())
                 .child(icons::icon(Icon::Settings, 18.0, theme::muted())),
         )
 }
@@ -377,6 +398,7 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
     let send_state = s.clone();
     let input_state = s.clone();
     let reply_state = s.clone();
+    let notice_state = s.clone();
     let list_state = s.clone();
     let scroll_ref = nsh_core::element::element_ref();
     s.register_chat_scroll(scroll_ref.clone());
@@ -472,6 +494,7 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
             view()
                 .flex_col()
                 .window_drag(false)
+                .child(notice_bar(&notice_state))
                 .child(reply_bar(&reply_state, dark))
                 .child(
             view()
@@ -502,6 +525,9 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                         let _tick = rebuild.clear_tick.get();
                         let state = rebuild.clone();
                         let submit = rebuild.clone();
+                        let paste = rebuild.clone();
+                        // 待发图片变化也重建：粘贴块跟随更新（field 节点复用，文字不丢）
+                        let images = rebuild.pending_images.get();
 
                         // 高度按「行数 × 行高」精确控制：实测 13px 字体行高约 17px，
                         // 3 行 = 51，加 py(3×2) 与边框(1×2) ≈ 59。
@@ -515,20 +541,115 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                             .placeholder("输入消息，Enter 发送")
                             .px(px(8.0))
                             .py(px(3.0))
-                            .rounded(px(10.0))
-                            .bg(move || theme::panel_bg(dark))
-                            .border(px(1.0))
-                            .border_color(move || theme::line(dark))
                             .text_size(px(theme::FS_SMALL + 1.0))
                             .text_color(move || theme::text_color(dark))
                             .default_value(rebuild.draft_text())
                             .on_change(move |value: &str| state.set_draft(value.to_owned()))
-                            .on_submit(move |_: &str| submit.send_draft());
+                            .on_submit(move |_: &str| submit.send_draft())
+                            // 图片粘贴进待发区（文字仍按默认行为插入输入框）
+                            .on_paste(move |event: &nsh_core::PasteEvent| {
+                                if !event.too_large.is_empty() {
+                                    paste.set_notice("图片超过 3MB，发送失败");
+                                }
+
+                                paste.add_pasted_images(
+                                    event.files.clone(),
+                                    event.uris.clone(),
+                                );
+                            });
+
+                        // 待发引用图占输入框上部一行（迷你缩略图 + 右上角 x），文字从下一行开始
+                        let mut chips = view()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .px(px(8.0))
+                            .pt(px(6.0));
+
+                        if !images.is_empty() {
+                            for (index, pending) in images.iter().enumerate() {
+                                let remove = rebuild.clone();
+                                let thumb = pending.thumb.clone();
+                                let longest = (thumb.width.max(thumb.height) as f32).max(1.0);
+                                let scale = 36.0 / longest;
+                                let (w, h) = (
+                                    (thumb.width as f32 * scale).max(1.0),
+                                    (thumb.height as f32 * scale).max(1.0),
+                                );
+                                let src =
+                                    ImageSrc::rgba(thumb.side_w, thumb.side_h, thumb.rgba.clone());
+                                // 红色圆形 x 固定在缩略图右上角，压出一半角
+                                let badge = 13.0;
+
+                                chips = chips.child(
+                                    view()
+                                        .relative()
+                                        .w(px(w))
+                                        .h(px(h))
+                                        .mt(px(4.0))
+                                        .child(
+                                            view()
+                                                .w(px(w))
+                                                .h(px(h))
+                                                .rounded(px(6.0))
+                                                .border(px(1.0))
+                                                .border_color(move || theme::line(dark))
+                                                .child(image(src).w(px(w)).h(px(h))),
+                                        )
+                                        .child(
+                                            view()
+                                                .absolute()
+                                                .w(px(badge))
+                                                .h(px(badge))
+                                                .rounded(px(badge / 2.0))
+                                                .items_center()
+                                                .justify_center()
+                                                .bg(move || theme::danger())
+                                                .border(px(1.0))
+                                                .border_color(move || theme::panel_bg(dark))
+                                                .translate_x(px(w - badge - 2.0))
+                                                .translate_y(px(2.0))
+                                                .on_press(move || {
+                                                    remove.remove_pending_image(index)
+                                                })
+                                                .child(
+                                                    text("x")
+                                                        .text_size(px(8.0))
+                                                        .text_color(|| theme::white()),
+                                                ),
+                                        ),
+                                );
+                            }
+                        }
+
+                        // NSH 的 default_value 只在节点首次挂载时生效：发送后把
+                        // 输入框换一种嵌套结构，强制重挂载才会真正清空；
+                        // 逐字输入不动 clear_tick，不重建、不打断输入法
+                        let box_bg = move || theme::panel_bg(dark);
+                        let box_line = move || theme::line(dark);
 
                         if rebuild.rebuild_key.get() % 2 == 0 {
-                            view().flex_1().child(field).into_element()
+                            view()
+                                .flex_1()
+                                .flex_col()
+                                .rounded(px(10.0))
+                                .bg(box_bg)
+                                .border(px(1.0))
+                                .border_color(box_line)
+                                .child(chips)
+                                .child(view().flex_row().child(field))
+                                .into_element()
                         } else {
-                            view().flex_1().child(view().child(field)).into_element()
+                            view()
+                                .flex_1()
+                                .flex_col()
+                                .rounded(px(10.0))
+                                .bg(box_bg)
+                                .border(px(1.0))
+                                .border_color(box_line)
+                                .child(chips)
+                                .child(view().child(view().flex_row().child(field)))
+                                .into_element()
                         }
                     })
                 })
@@ -552,6 +673,37 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                 ),
             ),
         )
+}
+
+/// 输入区上方的一次性提示条（图片超限等），几秒后自动消失
+fn notice_bar(s: &Rc<State>) -> AnyElement {
+    let state = s.clone();
+
+    dynamic(move || {
+        let Some(message) = state.notice.get() else {
+            return view().h(px(0.0)).into_element();
+        };
+
+        view()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .px(px(8.0))
+            .py(px(4.0))
+            .mb(px(6.0))
+            .rounded(px(8.0))
+            .bg(move || theme::danger().alpha(0.14))
+            .border(px(1.0))
+            .border_color(move || theme::danger().alpha(0.5))
+            .child(
+                text(message)
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(theme::FS_SMALL - 1.0))
+                    .text_color(move || theme::danger()),
+            )
+            .into_element()
+    })
 }
 
 /// 输入框顶部的回复条：缩略引用 + 关闭
@@ -653,11 +805,58 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
         let outgoing = line.outgoing;
         let status = line.status;
         let file_name = line.file.as_ref().map(|(name, _)| name.clone());
+        let img_path = line.img.clone();
         let line_id = line.id;
 
+        // 图片消息：等比缩略图（低像素/高像素两档显示大小），点开内置预览；
         // 文件消息：附件图标 + 文件名（单行省略）；
         // 文字消息：给定确定宽度，长消息才会折行而不是横向溢出
-        let (inner, content_width): (AnyElement, f32) = if let Some(name) = file_name {
+        let (inner, content_width): (AnyElement, f32) = if let Some(path) = img_path {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+
+            match s.thumb_of(&path) {
+                Some(thumb) => {
+                    let click_state = s.clone();
+                    let open_path = path.clone();
+                    let (w, h) = image_display_size(thumb.width, thumb.height);
+                    let src = ImageSrc::rgba(thumb.side_w, thumb.side_h, thumb.rgba.clone());
+
+                    (
+                        view()
+                            .rounded(px(6.0))
+                            .border(px(1.0))
+                            .border_color(move || theme::line(dark))
+                            .on_press(move || click_state.open_image_view(&open_path))
+                            .child(image(src).w(px(w)).h(px(h)))
+                            .into_element(),
+                        w + 20.0,
+                    )
+                }
+                // 解不开的图片（坏文件/老格式）：退回文件气泡样式
+                None => (
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(view().flex_shrink_0().child(icons::icon(
+                            Icon::File,
+                            15.0,
+                            theme::muted(),
+                        )))
+                        .child(
+                            text(name)
+                                .max_w(px(120.0))
+                                .text_size(px(theme::FS_SMALL + 1.0))
+                                .text_color(move || theme::text_color(dark)),
+                        )
+                        .into_element(),
+                    141.0,
+                ),
+            }
+        } else if let Some(name) = file_name {
             (
                 view()
                     .flex_row()
@@ -728,11 +927,18 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
 
         let inner = content.child(inner);
 
-        // 右键：复制（选中优先，否则整条）+ 回复；同时登记行锚点供引用跳转
+        // 右键菜单分组：第一组「复制 / 回复」，第二组「打开 / 在文件夹中显示」；
+        // 同时登记行锚点供引用跳转
         let menu_state = s.clone();
         let menu_line = line.clone();
         let row_ref = nsh_core::element::element_ref();
         s.register_line_ref(line_id, row_ref.clone());
+
+        // 第二组的文件操作目标：图片消息与文件消息都带落盘路径
+        let file_target = line
+            .img
+            .clone()
+            .or_else(|| line.file.as_ref().map(|(_, path)| path.clone()));
 
         let bubble = view()
             .max_w(px(BUBBLE_MAX))
@@ -761,14 +967,36 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
                 let reply_state = menu_state.clone();
                 let reply_line = menu_line.clone();
 
-                let _ = popup_menu_at(
-                    vec![
+                let mut items = Vec::new();
+
+                // 第一组：复制（有文字才有）/ 回复
+                if !menu_line.text.is_empty() {
+                    items.push(
                         MenuItem::new("复制").on_select(move || copy_state.copy_text(&copy_text)),
-                        MenuItem::new("回复")
-                            .on_select(move || reply_state.set_reply(&reply_line)),
-                    ],
-                    event.page_position,
+                    );
+                }
+
+                items.push(
+                    MenuItem::new("回复").on_select(move || reply_state.set_reply(&reply_line)),
                 );
+
+                // 第二组：文件操作（有落盘路径才出现）
+                if let Some(path) = &file_target {
+                    let open_state = menu_state.clone();
+                    let open_path = path.clone();
+                    let reveal_state = menu_state.clone();
+                    let reveal_path = path.clone();
+
+                    items.push(MenuItem::separator());
+                    items.push(
+                        MenuItem::new("打开").on_select(move || open_state.open_line_file(&open_path)),
+                    );
+                    items.push(MenuItem::new(reveal_label()).on_select(move || {
+                        reveal_state.reveal_line_file(&reveal_path)
+                    }));
+                }
+
+                let _ = popup_menu_at(items, event.page_position);
             });
 
         // 发送状态放到气泡外侧，避免挤占气泡宽度
@@ -838,6 +1066,34 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
 /// 引用缩略文字压成一行
 fn one_line(text: &str) -> String {
     text.lines().collect::<Vec<_>>().join(" ")
+}
+
+/// 「在文件夹中显示」在各平台的说法
+fn reveal_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "在 Finder 中查看"
+    } else {
+        "在文件夹中查看"
+    }
+}
+
+/// 缩略图的显示大小分档：
+/// 低像素（最长边 ≤ 240）按 1:1 显示、封顶 120；高像素等比缩进 148 × 148
+fn image_display_size(width: u32, height: u32) -> (f32, f32) {
+    const SMALL_CAP: f32 = 120.0;
+    const LARGE_BOX: f32 = 148.0;
+    const PIXEL_TIER: f32 = 240.0;
+
+    let (w, h) = (width as f32, height as f32);
+    let longest = w.max(h).max(1.0);
+
+    if longest <= PIXEL_TIER {
+        let scale = longest.min(SMALL_CAP) / longest;
+        ((w * scale).max(1.0), (h * scale).max(1.0))
+    } else {
+        let scale = LARGE_BOX / longest;
+        (w * scale, h * scale)
+    }
 }
 
 /// 粗略估宽：英文按 7px、其它按 12.5px（字号 13）
@@ -1113,13 +1369,8 @@ fn profile(s: Rc<State>, dark: bool) -> impl IntoElement {
     let ipv6 = s.my_ipv6();
     let name_change = s.clone();
     let name_submit = s.clone();
-
-    // 头像选择：0 号（首字符）排最前，后面是 20 枚内置脸谱
-    let mut picker = view().flex_row().flex_wrap().gap(px(8.0)).w_full();
-
-    for id in 0..=crate::avatar::COUNT {
-        picker = picker.child(avatar_choice(&s, id, dark));
-    }
+    let preview_name = s.name.clone();
+    let preview_avatar = s.avatar.clone();
 
     view()
         .flex_col()
@@ -1152,92 +1403,112 @@ fn profile(s: Rc<State>, dark: bool) -> impl IntoElement {
                 ),
         )
         .child(
-            scroll()
-                .flex_1()
-                .child(
-                    view()
-                        .flex_col()
-                        .gap(px(theme::GAP))
-                        .child(
-                            dynamic(move || {
-                                let name = s.name.get_untracked();
+            scroll().flex_1().child(
+                view()
+                    .flex_col()
+                    .gap(px(theme::GAP))
+                    .child(
+                        dynamic(move || {
+                            // 头像/昵称变化立即重画（这里必须用 get() 建立订阅）
+                            widgets::avatar(
+                                preview_name.get(),
+                                preview_avatar.get(),
+                                64.0,
+                                true,
+                                dark,
+                                None,
+                            )
+                        }),
+                    )
+                    .child(widgets::section("在线状态"))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .w_full()
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(theme::RADIUS_ITEM))
+                            .bg(move || theme::surface(dark))
+                            .border(px(1.0))
+                            .border_color(move || theme::line(dark))
+                            .child(
+                                view()
+                                    .w(px(8.0))
+                                    .h(px(8.0))
+                                    .rounded(px(4.0))
+                                    .bg(|| theme::success()),
+                            )
+                            .child(
+                                text(t.status_online)
+                                    .flex_1()
+                                    .text_size(px(theme::FS_SMALL))
+                                    .text_color(move || theme::text_color(dark)),
+                            ),
+                    )
+                    .child(widgets::section(t.setup_name))
+                    .child(
+                        input()
+                            .default_value(name)
+                            .placeholder(auto)
+                            .max_length(crate::state::NAME_LIMIT as u32)
+                            .text_size(px(13.0))
+                            .text_color(move || theme::text_color(dark))
+                            .on_change(move |value: &str| name_change.stage_name(value))
+                            .on_submit(move |value: &str| {
+                                name_submit.stage_name(value);
+                                name_submit.commit_name();
+                            })
+                            .w_full()
+                            .p(px(9.0))
+                            .rounded(px(8.0))
+                            .bg(move || theme::surface(dark))
+                            .border(px(1.0))
+                            .border_color(move || theme::line(dark))
+                            .window_drag(false),
+                    )
+                    .child(
+                        text(t.rename_too_long)
+                            .text_size(px(theme::FS_SMALL))
+                            .text_color(|| theme::muted()),
+                    )
+                    .child(widgets::section("头像"))
+                    .child(dynamic(move || {
+                        // 选中格要跟着 avatar 信号走：点击后立即换边框高亮
+                        let avatar_now = s.avatar.get();
+                        let name_now = s.name.get_untracked();
+                        let mut picker =
+                            view().flex_row().flex_wrap().gap(px(8.0)).w_full();
 
-                                widgets::avatar(
-                                    name,
-                                    s.avatar.get_untracked(),
-                                    64.0,
-                                    true,
-                                    dark,
-                                    None,
-                                )
-                            }),
-                        ),
-                )
-                .child(widgets::section("在线状态"))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .w_full()
-                        .px(px(10.0))
-                        .py(px(7.0))
-                        .rounded(px(theme::RADIUS_ITEM))
-                        .bg(move || theme::surface(dark))
-                        .border(px(1.0))
-                        .border_color(move || theme::line(dark))
-                        .child(
-                            view()
-                                .w(px(8.0))
-                                .h(px(8.0))
-                                .rounded(px(4.0))
-                                .bg(|| theme::success()),
-                        )
-                        .child(
-                            text(t.status_online)
-                                .flex_1()
-                                .text_size(px(theme::FS_SMALL))
-                                .text_color(move || theme::text_color(dark)),
-                        ),
-                )
-                .child(widgets::section(t.setup_name))
-                .child(
-                    input()
-                        .default_value(name)
-                        .placeholder(auto)
-                        .max_length(crate::state::NAME_LIMIT as u32)
-                        .text_size(px(13.0))
-                        .text_color(move || theme::text_color(dark))
-                        .on_change(move |value: &str| name_change.stage_name(value))
-                        .on_submit(move |value: &str| {
-                            name_submit.stage_name(value);
-                            name_submit.commit_name();
-                        })
-                        .w_full()
-                        .p(px(9.0))
-                        .rounded(px(8.0))
-                        .bg(move || theme::surface(dark))
-                        .border(px(1.0))
-                        .border_color(move || theme::line(dark))
-                        .window_drag(false),
-                )
-                .child(
-                    text(t.rename_too_long)
-                        .text_size(px(theme::FS_SMALL))
-                        .text_color(|| theme::muted()),
-                )
-                .child(widgets::section("头像"))
-                .child(picker)
-                .child(widgets::section("本机地址"))
-                .child(info_row("IPv4", ipv4, dark))
-                .child(info_row("IPv6", ipv6, dark)),
+                        for id in 0..=crate::avatar::COUNT {
+                            picker = picker.child(avatar_choice(
+                                &s,
+                                id,
+                                avatar_now,
+                                name_now.clone(),
+                                dark,
+                            ));
+                        }
+
+                        picker
+                    }))
+                    .child(widgets::section("本机地址"))
+                    .child(info_row("IPv4", ipv4, dark))
+                    .child(info_row("IPv6", ipv6, dark)),
+            ),
         )
 }
 
 /// 头像选择里的一格：当前选中的描品牌色边
-fn avatar_choice(s: &Rc<State>, id: u8, dark: bool) -> impl IntoElement {
-    let active = s.avatar.get_untracked() == id;
-    let name = s.name.get_untracked();
+fn avatar_choice(
+    s: &Rc<State>,
+    id: u8,
+    active_id: u8,
+    name: String,
+    dark: bool,
+) -> impl IntoElement {
+    let active = active_id == id;
     let pick = s.clone();
 
     view()
@@ -1376,7 +1647,11 @@ fn subnets_trigger(s: Rc<State>) -> impl IntoElement {
         .border(px(1.0))
         .border_color(move || theme::line(dark))
         .window_drag(false)
-        .on_press(move || s.page.set(Page::Subnets))
+        // 探测在点击事件里触发（不能在渲染期改 signal，否则面板重入重建会闪隐）
+        .on_press(move || {
+            s.page.set(Page::Subnets);
+            s.probe_subnets();
+        })
         .child(
             text(if extra > 0 {
                 format!("本机 + {extra} 个网段")

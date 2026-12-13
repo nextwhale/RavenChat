@@ -172,7 +172,9 @@ fn devices(s: &Rc<State>, t: &'static Tr, dark: bool) -> AnyElement {
         return column.into_element();
     }
 
-    let mut grid = view().flex_row().flex_wrap().gap(px(theme::GAP)).w_full();
+    // 3 个一行的网格：76px 卡片 + 8px 间距 = 244；可用宽 252
+    // （面板 300 − 根部 p14×2 − 双层边框 − 滚动区 p8×2），76 放得下
+    let mut grid = view().flex_row().flex_wrap().gap(px(8.0)).w_full();
 
     for peer in &visible {
         let open_state = s.clone();
@@ -187,9 +189,10 @@ fn tile(peer: &Device, dark: bool, on_open: impl Fn() + 'static) -> impl IntoEle
     let name = peer.name.clone();
     let online = peer.online;
     let ip = peer.ip.clone();
+    let width = 76.0;
 
     view()
-        .w(px(84.0))
+        .w(px(width))
         .flex_col()
         .items_center()
         .gap(px(6.0))
@@ -204,7 +207,7 @@ fn tile(peer: &Device, dark: bool, on_open: impl Fn() + 'static) -> impl IntoEle
         ))
         .child(
             text(ellipsize(&name))
-                .w(px(84.0))
+                .w(px(width))
                 .truncate()
                 .text_center()
                 .text_size(px(theme::FS_SMALL - 1.0))
@@ -218,10 +221,10 @@ fn tile(peer: &Device, dark: bool, on_open: impl Fn() + 'static) -> impl IntoEle
         )
         .child(
             text(ip)
-                .w(px(84.0))
+                .w(px(width))
                 .truncate()
                 .text_center()
-                .text_size(px(theme::FS_SMALL))
+                .text_size(px(9.0))
                 .text_color(|| theme::muted()),
         )
 }
@@ -271,7 +274,7 @@ fn row(peer: &Device, dark: bool, on_open: impl Fn() + 'static) -> impl IntoElem
                     text(ip)
                         .flex_1()
                         .truncate()
-                        .text_size(px(theme::FS_SMALL))
+                        .text_size(px(9.0))
                         .text_color(|| theme::muted()),
                 ),
         )

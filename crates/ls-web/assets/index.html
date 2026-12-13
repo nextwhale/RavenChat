@@ -474,6 +474,8 @@
       waiting: '等待电脑接收…',
       fileDone: '「{n}」已传到电脑',
       fileFail: '「{n}」失败：',
+      fileLost: '页面刷新后文件内容已丢失，请重新选择发送',
+      retryFail: '发送失败：',
       emptyMsgs: '还没有消息，发一条试试',
       retry: '重试',
       retryTip: '未送达，点击重试补发',
@@ -520,6 +522,8 @@
       waiting: 'Waiting for PC to accept…',
       fileDone: '"{n}" delivered to PC',
       fileFail: '"{n}" failed: ',
+      fileLost: 'File lost after page refresh, please re-send',
+      retryFail: 'Send failed: ',
       emptyMsgs: 'No messages yet — send one',
       retry: 'Retry',
       retryTip: 'Not delivered — tap to retry',
@@ -1437,7 +1441,7 @@
     try {
       if (line.kind === 'file') {
         const blob = fileBlobs.get(mid);
-        if (!blob) throw new Error(t('fileFail'));
+        if (!blob) throw new Error(t('fileLost'));
         await offerAndUpload(blob);
       } else {
         await relayText(sessionId, line.text, mid);
@@ -1446,6 +1450,7 @@
       setLineState(sessionId, mid, 'sent');
     } catch (err) {
       setLineState(sessionId, mid, 'fail');
+      toast(t('retryFail') + err.message, true);
     }
   }
 

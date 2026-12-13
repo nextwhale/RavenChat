@@ -73,6 +73,12 @@ pub enum Icon {
     SendFile,
     /// 手动重试补发（带缺口的旋转圆环 + 箭头，自绘）
     Retry,
+    /// 图片预览：上一张（左箭头）
+    Prev,
+    /// 图片预览：下一张（右箭头）
+    Next,
+    /// 钉住主面板（图钉）
+    Pin,
 }
 
 impl Icon {
@@ -90,6 +96,11 @@ impl Icon {
             | Icon::Contacts
             | Icon::Close => None,
             Icon::Clock => Some('\u{E823}'),
+            // 图片预览的左/右箭头（Segoe MDL2 ChevronLeft/Right）
+            Icon::Prev => Some('\u{E76B}'),
+            Icon::Next => Some('\u{E76C}'),
+            // 图钉（Segoe MDL2 Pinned）
+            Icon::Pin => Some('\u{E718}'),
             // 双色徽标必须自绘；设备徽标太小，字体字形在这个尺寸会糊
             Icon::Qr
             | Icon::List
@@ -98,7 +109,8 @@ impl Icon {
             | Icon::Phone
             | Icon::Pad
             | Icon::SendFile
-            | Icon::Retry => None,
+            | Icon::Retry
+            | Icon::Pin => None,
         }
     }
 }
@@ -531,6 +543,42 @@ fn from_vector(kind: Icon, side: u32, color: Rgba) -> Vec<u8> {
 
             for path in strokes.into_iter().flatten() {
                 pixmap.stroke_path(&path, &white, &tick, t, None);
+            }
+        }
+        // 图片预览的左/右箭头（矢量兜底，macOS 无 Segoe 字体时也出图）
+        Icon::Prev | Icon::Next => {
+            let dir = if kind == Icon::Prev { -1.0 } else { 1.0 };
+            let mut builder = PathBuilder::new();
+            builder.move_to(14.5 - dir * 2.0, 6.5);
+            builder.line_to(9.5 - dir * 2.0, 12.0);
+            builder.line_to(14.5 - dir * 2.0, 17.5);
+
+            if let Some(path) = builder.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke, t, None);
+            }
+        }
+        // 图钉：斜置大头钉（针帽 + 锥体 + 针尖），矢量兜底
+        Icon::Pin => {
+            // 针帽（圆头）
+            if let Some(path) = circle(10.0, 9.0, 3.2) {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+            }
+
+            // 锥体：针帽下沿收窄到底尖
+            let mut builder = PathBuilder::new();
+            builder.move_to(7.6, 11.4);
+            builder.line_to(12.4, 11.4);
+            builder.line_to(11.6, 16.0);
+            builder.line_to(8.4, 16.0);
+            builder.close();
+
+            if let Some(path) = builder.finish() {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+            }
+
+            // 针尖
+            if let Some(path) = line(11.2, 15.4, 15.5, 19.0) {
+                pixmap.stroke_path(&path, &paint, &stroke, t, None);
             }
         }
     }

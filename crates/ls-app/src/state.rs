@@ -72,6 +72,8 @@ pub struct ChatLine {
     pub mid: String,
     /// Some 即文件消息：(文件名, 本地路径)，重试补发要用路径
     pub file: Option<(String, std::path::PathBuf)>,
+    /// Some 即图片消息：落盘路径（缩略图与内置预览共用）
+    pub img: Option<std::path::PathBuf>,
     /// 引用回复的是哪条消息
     pub reply: Option<ReplyRef>,
     /// 被查看的 Unix 毫秒时刻；0 = 还没看过，阅后即焚从这里起算
@@ -97,6 +99,31 @@ struct PendingAck {
 /// 送达确认轮询间隔与单轮超时
 const ACK_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 const ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 图片消息的大小上限：3 MB
+pub const IMAGE_MAX_BYTES: u64 = 3 * 1024 * 1024;
+/// 一次最多一起发的图片数
+pub const IMAGE_MAX_COUNT: usize = 10;
+
+/// 解码好的缩略图：原始尺寸 + 縮到最长边 `side` 内的 RGBA 像素
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thumb {
+    /// 原图宽高（决定气泡的分档显示大小）
+    pub width: u32,
+    pub height: u32,
+    /// 解码后的实际像素尺寸（最长边 ≤ 320 / 2048）
+    pub side_w: u32,
+    pub side_h: u32,
+    pub rgba: Arc<[u8]>,
+}
+
+/// 输入框上方粘贴块里待发的一张图
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingImage {
+    /// 落盘暂存的路径（发送与重试都用它）
+    pub path: std::path::PathBuf,
+    pub thumb: Rc<Thumb>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -136,10 +163,14 @@ pub struct State {
     /// 探测线程的结果通道；500ms 轮询回填 signal
     subnet_rx: RefCell<Option<std::sync::mpsc::Receiver<Vec<String>>>>,
     pub unread: Signal<u32>,
+    /// 每个联系人的未读数：会话列表的红点角标，打开对应会话才清零
+    pub unread_by: Signal<HashMap<String, u32>>,
     /// 托盘图标明暗闪烁的相位（有未读/待确认文件时每 600ms 翻转）
     pub flash: Signal<bool>,
     pub pet: Signal<bool>,
     pub accepting: Signal<bool>,
+    /// 主面板钉住：不随失焦自动收起
+    pub pinned: Signal<bool>,
     pub skin: Signal<Skin>,
     pub ring: Signal<bool>,
     /// 当前会话的联系人 id
@@ -185,6 +216,9 @@ pub struct State {
     pub offer_window: RefCell<Option<WindowRef>>,
     /// 已经看过的条数，用来算未读
     seen: Cell<usize>,
+    /// 会话记录改动计数：history 是普通 RefCell 不触发重绘，
+    /// 会话列表靠读它建立订阅，收发消息才会刷新列表
+    conv_tick: Signal<u32>,
     /// 手机端/传输服务句柄：只为了 drop 时停线程
     _web: Option<ls_core::transfer::Server>,
     /// 每个联系人的会话记录
@@ -195,6 +229,24 @@ pub struct State {
     selection: RefCell<String>,
     /// 当前的回复状态（输入框顶部那条引用）
     pub reply: Signal<Option<ReplyRef>>,
+    /// 每个会话各自的输入草稿（切联系人/隐藏面板后回来不丢）
+    drafts: RefCell<HashMap<String, String>>,
+    /// 每个会话各自的待发图片
+    pendings: RefCell<HashMap<String, Vec<PendingImage>>>,
+    /// 进设置页之前的页面（设置按钮再点一次回这里）
+    page_prev: RefCell<Page>,
+    /// 输入框上方粘贴块里待一起发送的图片（≤10 张，每张 ≤3MB）
+    pub pending_images: Signal<Vec<PendingImage>>,
+    /// 聊天页输入区上方的一次性提示（图片超限等），几秒后自动消失
+    pub notice: Signal<Option<String>>,
+    /// 内置图片预览正在看的图（None = 预览窗收起）
+    pub image_view: Signal<Option<std::path::PathBuf>>,
+    /// 图片预览窗口句柄；开着时重复打开只换内容
+    img_window: RefCell<Option<WindowRef>>,
+    /// 缩略图缓存：同一路径只解码一次
+    thumbs: RefCell<HashMap<std::path::PathBuf, Rc<Thumb>>>,
+    /// 预览用的大图缓存：同一路径只解码一次（最长边 ≤ 2048）
+    previews: RefCell<HashMap<std::path::PathBuf, Rc<Thumb>>>,
     /// 每行消息的引用锚点：点引用块时滚动回原消息
     line_refs: RefCell<HashMap<u64, nsh_core::element::ElementRef>>,
     /// 会话滚动容器的锚点：新消息进来时滚到底
@@ -354,6 +406,15 @@ impl State {
         let inbox = ls_core::transfer::inbox();
         let offers = ls_core::transfer::offers();
         let peer_mirror = ls_core::transfer::mirror();
+        // 会话公钥解析：接收密文时按发送方 id 从发现表取公钥；缺了由接收端向发送方现拉
+        let pk_lookup: ls_core::transfer::PkLookup = {
+            let discovery = discovery.clone();
+
+            std::sync::Arc::new(move |id: &str| {
+                discovery.as_ref().and_then(|d| d.pk_of(id))
+            })
+        };
+
         let web = ls_core::transfer::serve(
             Arc::clone(&inbox),
             Arc::clone(&offers),
@@ -366,6 +427,8 @@ impl State {
                 sk: settings.crypto_sk.clone(),
                 pk: settings.crypto_pk.clone(),
             }),
+            settings.device_id.clone(),
+            pk_lookup,
         )
         .map_err(|err| log::warn!("传输服务没起来（{err}），手机扫码会连不上"))
         .ok();
@@ -485,9 +548,11 @@ impl State {
             subnets_probing: signal(false),
             subnet_rx: RefCell::new(None),
             unread: signal(0),
+            unread_by: signal(HashMap::new()),
             flash: signal(false),
             pet: signal(settings.pet_enabled),
             accepting: signal(settings.accepting),
+            pinned: signal(settings.panel_pinned),
             skin: signal(skin),
             ring: signal(false),
             main_db,
@@ -508,6 +573,7 @@ impl State {
             pending: signal(Vec::new()),
             offer_window: RefCell::new(None),
             seen: Cell::new(0),
+            conv_tick: signal(0),
             _web: web,
             active: signal(None),
             lines: signal(Vec::new()),
@@ -516,6 +582,15 @@ impl State {
             draft: RefCell::new(String::new()),
             selection: RefCell::new(String::new()),
             reply: signal(None),
+            drafts: RefCell::new(HashMap::new()),
+            pendings: RefCell::new(HashMap::new()),
+            page_prev: RefCell::new(Page::People),
+            pending_images: signal(Vec::new()),
+            notice: signal(None),
+            image_view: signal(None),
+            img_window: RefCell::new(None),
+            thumbs: RefCell::new(HashMap::new()),
+            previews: RefCell::new(HashMap::new()),
             line_refs: RefCell::new(HashMap::new()),
             chat_scroll: RefCell::new(None),
             chat_len: Cell::new(0),
@@ -538,6 +613,16 @@ impl State {
         discovery.set_web_peers(self.web_hub.active());
 
         let peers: Vec<Device> = discovery.peers().into_iter().map(Device::from).collect();
+
+        // 正在聊天的对端走单播名片心跳保持 2s 新鲜（网页设备没有自己的 ip，走宿主 hello）
+        let chat_ip = self.active.get_untracked().and_then(|id| {
+            peers
+                .iter()
+                .find(|p| p.id == id)
+                .filter(|p| p.online && !p.platform.is_web())
+                .and_then(|p| p.ip.parse().ok())
+        });
+        discovery.set_active_chat(chat_ip);
 
         // 同步镜像给 H5：/api/peers 列表 + /api/relay 代转发查地址
         let mut mirror_list: Vec<MirrorPeer> = peers
@@ -619,6 +704,14 @@ impl State {
 
         drop(items);
 
+        // 面板正开着就说明人在看：新到的消息直接算已读，别再冒泡闪托盘
+        let visible = self
+            .panel
+            .borrow()
+            .as_ref()
+            .and_then(|panel| panel.state().map(|state| state.visible))
+            .unwrap_or(false);
+
         // 新来的按联系人记进会话记录（手机发的挂在 "phone" 下）
         for item in snapshot.iter().take(fresh) {
             let device_id = if item.from_id.is_empty() {
@@ -627,17 +720,28 @@ impl State {
                 item.from_id.clone()
             };
 
+            // 图片文件：挪进 received 相邻的 cache/imgs，按图片消息上屏
+            let img_path = match item.kind {
+                ls_core::transfer::Kind::File
+                    if ls_core::settings::is_image_path(&item.path.clone().unwrap_or_default()) =>
+                {
+                    self.take_image_into_cache(item.path.clone().unwrap_or_default())
+                }
+                _ => None,
+            };
+
             self.push_line(
                 &device_id,
                 ChatLine {
                     outgoing: false,
-                    file: match item.kind {
-                        ls_core::transfer::Kind::File => Some((
+                    file: match (item.kind, img_path.is_none()) {
+                        (ls_core::transfer::Kind::File, true) => Some((
                             item.text.clone(),
                             item.path.clone().unwrap_or_default(),
                         )),
                         _ => None,
                     },
+                    img: img_path,
                     text: item.text.clone(),
                     at: item.at,
                     id: self.next_line_id(),
@@ -660,17 +764,20 @@ impl State {
 
                 self.record_chat(&item.from_id, &item.from, platform);
             }
+
+            // 别人发来的消息：正开着这个人的会话才算已读，
+            // 否则记到会话列表的红点角标上
+            let viewing = visible
+                && self.active.get_untracked().as_deref() == Some(device_id.as_str());
+
+            if !viewing {
+                let mut counts = self.unread_by.get_untracked();
+                *counts.entry(device_id.clone()).or_insert(0) += 1;
+                self.unread_by.set(counts);
+            }
         }
 
         self.received.set(snapshot);
-
-        // 面板正开着就说明人在看：新到的消息直接算已读，别再冒泡闪托盘
-        let visible = self
-            .panel
-            .borrow()
-            .as_ref()
-            .and_then(|panel| panel.state().map(|state| state.visible))
-            .unwrap_or(false);
 
         if visible {
             self.seen.set(total);
@@ -720,23 +827,78 @@ impl State {
         self.chat_contacts.set(db.load_chats());
     }
 
-    /// 打开和某个联系人的会话
+    /// 打开和某个联系人的会话：草稿与待发图按联系人各自保存，
+    /// 切回来还能接着写；面板隐藏再打开也不丢
     pub fn open_chat(&self, device_id: &str) {
+        // 先把当前会话的草稿存起来
+        if let Some(current) = self.active.get_untracked() {
+            self.drafts
+                .borrow_mut()
+                .insert(current.clone(), self.draft.borrow().clone());
+            self.pendings
+                .borrow_mut()
+                .insert(current, self.pending_images.get_untracked());
+        }
+
         self.active.set(Some(device_id.to_owned()));
         self.page.set(Page::Chat);
-        self.draft.replace(String::new());
+
+        // 换上这个会话自己的草稿；换人必然要重挂输入框（default_value 只在挂载时生效）
+        let draft = self.drafts.borrow().get(device_id).cloned().unwrap_or_default();
+        let images = self
+            .pendings
+            .borrow()
+            .get(device_id)
+            .cloned()
+            .unwrap_or_default();
+        self.draft.replace(draft);
+        self.pending_images.set(images);
+        self.rebuild_key.set(self.rebuild_key.get() + 1);
+        self.clear_tick
+            .set(self.clear_tick.get_untracked().wrapping_add(1));
+
         self.reply.set(None);
+        self.notice.set(None);
         self.chat_len.set(0);
         self.show_lines(device_id);
         self.mark_viewed(device_id);
         self.mark_inbox_seen();
+
+        // 会话列表上这个人的未读红点清零
+        let mut counts = self.unread_by.get_untracked();
+
+        if counts.remove(device_id).is_some() {
+            self.unread_by.set(counts);
+        }
     }
 
+    /// 关闭会话回到列表
     pub fn close_chat(&self) {
+        // 草稿留在存档里，下次打开还能接着写
+        if let Some(current) = self.active.get_untracked() {
+            self.drafts
+                .borrow_mut()
+                .insert(current.clone(), self.draft.borrow().clone());
+            self.pendings
+                .borrow_mut()
+                .insert(current, self.pending_images.get_untracked());
+        }
+
         self.active.set(None);
         self.page.set(Page::People);
         self.reply.set(None);
         self.chat_len.set(0);
+    }
+
+    /// 顶栏设置按钮：进设置页 / 再点一次回原来的页面
+    pub fn toggle_setup(&self) {
+        if self.page.get_untracked() == Page::Setup {
+            let back = self.page_prev.borrow().clone();
+            self.page.set(back);
+        } else {
+            *self.page_prev.borrow_mut() = self.page.get_untracked();
+            self.page.set(Page::Setup);
+        }
     }
 
     /// 当前会话的联系人；离线收藏和手机会话也要能打开历史消息。
@@ -809,9 +971,13 @@ impl State {
         drop(nsh_core::element::set_clipboard(text));
     }
 
-    /// 右键「回复」：记下要引用的消息
+    /// 右键「回复」：记下要引用的消息；图片消息引用成「[图片]」
     pub fn set_reply(&self, line: &ChatLine) {
-        let text: String = line.text.chars().take(80).collect();
+        let text: String = if line.text.is_empty() && line.img.is_some() {
+            "[图片]".to_owned()
+        } else {
+            line.text.chars().take(80).collect()
+        };
 
         self.reply.set(Some(ReplyRef { id: line.id, text }));
     }
@@ -983,11 +1149,21 @@ impl State {
         let (tx, rx) = std::sync::mpsc::channel();
         *self.subnet_rx.borrow_mut() = Some(rx);
 
+        let discovery = self.discovery.clone();
+
         std::thread::Builder::new()
             .name("ls-probe".into())
             .spawn(move || {
                 let own = ls_core::netscan::own_segments();
-                let _ = tx.send(ls_core::netscan::probe_segments(&own));
+                let peer_ips = || {
+                    discovery
+                        .as_ref()
+                        .map(|d| d.peer_ips())
+                        .unwrap_or_default()
+                };
+                let packet = || discovery.as_ref().and_then(|d| d.announce_packet());
+
+                let _ = tx.send(ls_core::netscan::probe_segments(&own, &peer_ips, &packet));
             })
             .ok();
     }
@@ -1084,32 +1260,59 @@ impl State {
             status: LineStatus::Sending,
             mid,
             file,
+            img: None,
             reply: None,
             viewed_at: 0,
         }
     }
 
-    /// 发文字：先上屏、后台再发，结果回填到该行的状态徽标
+    /// 发送：粘贴块里的图片逐条先发，文字消息最后发
     pub fn send_draft(&self) {
         let text = self.draft.borrow().trim().to_owned();
+        let images = self.pending_images.get_untracked();
 
-        if text.is_empty() {
-            self.reset_draft();
-
+        if text.is_empty() && images.is_empty() {
             return;
         }
 
         if let Some(peer) = self.active_peer() {
-            let mut line = self.outgoing_line(text.clone(), None);
-            line.reply = self.reply.get_untracked();
-            let mid = line.mid.clone();
-            let line_id = line.id;
-            self.push_line(&peer.id, line);
-            self.record_chat(&peer.id, &peer.name, peer.platform.key());
-            self.transfer_to(&peer, &text, None, line_id, &mid);
+            // 引用回复挂在第一条上：先图后字，第一条就是粘贴块的第一张
+            let reply = self.reply.get_untracked();
+
+            for image in &images {
+                let mut line = self.outgoing_line(String::new(), None);
+                line.img = Some(image.path.clone());
+                line.reply = reply.clone();
+                let mid = line.mid.clone();
+                let line_id = line.id;
+                self.push_line(&peer.id, line);
+                self.record_chat(&peer.id, &peer.name, peer.platform.key());
+                self.transfer_to(&peer, "", Some(image.path.clone()), line_id, &mid);
+            }
+
+            if !text.is_empty() {
+                let mut line = self.outgoing_line(text.clone(), None);
+                line.reply = reply.filter(|_| images.is_empty());
+                let mid = line.mid.clone();
+                let line_id = line.id;
+                self.push_line(&peer.id, line);
+                self.record_chat(&peer.id, &peer.name, peer.platform.key());
+                self.transfer_to(&peer, &text, None, line_id, &mid);
+            }
         }
 
         self.reply.set(None);
+
+        if !images.is_empty() {
+            self.pending_images.set(Vec::new());
+        }
+
+        // 发完清掉这个会话的草稿存档
+        if let Some(current) = self.active.get_untracked() {
+            self.drafts.borrow_mut().remove(&current);
+            self.pendings.borrow_mut().remove(&current);
+        }
+
         self.reset_draft();
     }
 
@@ -1153,6 +1356,21 @@ impl State {
     }
 
     fn send_picked_file(&self, peer: &Device, path: std::path::PathBuf) {
+        // 图片文件走图片消息（≤3MB），超限只提示不发送
+        if ls_core::settings::is_image_path(&path) {
+            let too_big = std::fs::metadata(&path)
+                .map(|meta| meta.len() > IMAGE_MAX_BYTES)
+                .unwrap_or(false);
+
+            if too_big {
+                self.set_notice("图片超过 3MB，发送失败");
+                return;
+            }
+
+            self.send_image_to(peer, path);
+            return;
+        }
+
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
@@ -1164,6 +1382,309 @@ impl State {
         self.push_line(&peer.id, line);
         self.record_chat(&peer.id, &peer.name, peer.platform.key());
         self.transfer_to(peer, "", Some(path), line_id, &mid);
+    }
+
+    /* ---------- 图片消息 ---------- */
+
+    /// 图片消息的缓存目录：received 相邻的 cache/imgs
+    fn image_cache_dir(&self) -> std::path::PathBuf {
+        ls_core::settings::image_cache_dir(&self.settings.borrow().download_dir)
+    }
+
+    /// 把收到的图片文件挪进 cache/imgs；挪不动就留在原地（原路径返回）
+    fn take_image_into_cache(&self, path: std::path::PathBuf) -> Option<std::path::PathBuf> {
+        let dir = self.image_cache_dir();
+
+        if !std::fs::create_dir_all(&dir).is_ok() {
+            return Some(path);
+        }
+
+        let name = path
+            .file_name()
+            .map(|name| name.to_os_string())
+            .unwrap_or_default();
+        let mut target = dir.join(&name);
+        let mut seq = 1;
+
+        while target.exists() {
+            let stem = path.file_stem().unwrap_or_default().to_os_string();
+            let ext = path.extension().map(|value| value.to_os_string());
+            let mut renamed = stem;
+            renamed.push(format!(" ({seq})"));
+
+            if let Some(ext) = &ext {
+                renamed.push(".");
+                renamed.push(ext);
+            }
+
+            target = dir.join(renamed);
+            seq += 1;
+        }
+
+        match std::fs::rename(&path, &target) {
+            Ok(()) => Some(target),
+            // 同盘被占用/跨盘时退化为复制；再不行原样收下
+            Err(_) => {
+                if std::fs::copy(&path, &target).is_ok() {
+                    let _ = std::fs::remove_file(&path);
+                    Some(target)
+                } else {
+                    Some(path)
+                }
+            }
+        }
+    }
+
+    /// 解码缩略图（最长边 320），同一文件只解一次
+    pub fn thumb_of(&self, path: &std::path::Path) -> Option<Rc<Thumb>> {
+        if let Some(thumb) = self.thumbs.borrow().get(path) {
+            return Some(thumb.clone());
+        }
+
+        let thumb = decode_thumb(path, 320)?;
+
+        self.thumbs
+            .borrow_mut()
+            .insert(path.to_path_buf(), Rc::new(thumb.clone()));
+
+        Some(Rc::new(thumb))
+    }
+
+    /// 预览用的大图（最长边 2048），同一文件只解一次
+    pub fn preview_of(&self, path: &std::path::Path) -> Option<Rc<Thumb>> {
+        if let Some(full) = self.previews.borrow().get(path) {
+            return Some(full.clone());
+        }
+
+        let full = decode_thumb(path, 2048)?;
+
+        self.previews
+            .borrow_mut()
+            .insert(path.to_path_buf(), Rc::new(full.clone()));
+
+        Some(Rc::new(full))
+    }
+
+    /// 粘贴进待发区：截图/复制的位图走 `files`，资源管理器里复制的
+    /// 图片文件路径走 `uris`；超 3MB 或超过 10 张给提示
+    pub fn add_pasted_images(
+        &self,
+        files: Vec<nsh_core::PastedFile>,
+        uris: Vec<String>,
+    ) {
+        let mut pending = self.pending_images.get_untracked();
+
+        for file in files {
+            if !file.mime.starts_with("image/") {
+                continue;
+            }
+
+            if file.data.is_empty() {
+                continue;
+            }
+
+            if pending.len() >= IMAGE_MAX_COUNT {
+                self.set_notice("一次最多发送 10 张图片");
+                return;
+            }
+
+            if file.data.len() as u64 > IMAGE_MAX_BYTES {
+                self.set_notice("图片超过 3MB，发送失败");
+                continue;
+            }
+
+            let Some(pending_img) = self.stage_pasted_image(&file.data, &file.name) else {
+                continue;
+            };
+
+            pending.push(pending_img);
+        }
+
+        for uri in uris {
+            if pending.len() >= IMAGE_MAX_COUNT {
+                self.set_notice("一次最多发送 10 张图片");
+                return;
+            }
+
+            let path = std::path::PathBuf::from(
+                uri.trim_start_matches("file:///")
+                    .trim_start_matches("file://"),
+            );
+
+            if !ls_core::settings::is_image_path(&path) {
+                continue;
+            }
+
+            let too_big = std::fs::metadata(&path)
+                .map(|meta| meta.len() > IMAGE_MAX_BYTES)
+                .unwrap_or(true);
+
+            if too_big {
+                self.set_notice("图片超过 3MB，发送失败");
+                continue;
+            }
+
+            let Some(thumb) = decode_thumb(&path, 320) else {
+                continue;
+            };
+
+            pending.push(PendingImage {
+                path,
+                thumb: Rc::new(thumb),
+            });
+        }
+
+        self.pending_images.set(pending);
+    }
+
+    /// 待发图片字节落盘 cache/imgs，做缩略图
+    fn stage_pasted_image(&self, data: &[u8], name: &str) -> Option<PendingImage> {
+        let dir = self.image_cache_dir();
+        let _ = std::fs::create_dir_all(&dir);
+
+        // 剪贴板里的图常没有名字；按扩展名兜底成 image-<毫秒>.png
+        let ext = ls_core::settings::is_image_ext(name)
+            .then(|| name.rsplit_once('.').unwrap().1.to_lowercase())
+            .unwrap_or_else(|| "png".to_owned());
+        let mut path;
+        let mut seq = 0;
+
+        loop {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|span| span.as_millis())
+                .unwrap_or(0);
+            let suffix = if seq == 0 {
+                String::new()
+            } else {
+                format!("-{seq}")
+            };
+            path = dir.join(format!("paste-{stamp}{suffix}.{ext}"));
+
+            if !path.exists() {
+                break;
+            }
+
+            seq += 1;
+        }
+
+        std::fs::write(&path, data).ok()?;
+        let thumb = decode_thumb(&path, 320)?;
+
+        Some(PendingImage {
+            path,
+            thumb: Rc::new(thumb),
+        })
+    }
+
+    /// 移掉粘贴块里的一张待发图（顺带删掉暂存文件）
+    pub fn remove_pending_image(&self, index: usize) {
+        let mut pending = self.pending_images.get_untracked();
+
+        if index < pending.len() {
+            let removed = pending.remove(index);
+            let _ = std::fs::remove_file(&removed.path);
+        }
+
+        self.pending_images.set(pending);
+    }
+
+    /// 聊天页输入区上方的一次性提示，2.6 秒后自动消失
+    pub fn set_notice(&self, message: &'static str) {
+        self.notice.set(Some(message.to_owned()));
+
+        let state = crate::state::state();
+        nsh_core::element::set_timeout(std::time::Duration::from_millis(2600), move || {
+            state.notice.set(None);
+        });
+    }
+
+    /// 发送一张图片消息（路径必须已落盘）
+    fn send_image_to(&self, peer: &Device, path: std::path::PathBuf) {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "图片".to_owned());
+
+        let mut line = self.outgoing_line(name, None);
+        line.img = Some(path.clone());
+        let mid = line.mid.clone();
+        let line_id = line.id;
+        self.push_line(&peer.id, line);
+        self.record_chat(&peer.id, &peer.name, peer.platform.key());
+        self.transfer_to(peer, "", Some(path), line_id, &mid);
+    }
+
+    /* ---------- 文件操作入口 ---------- */
+
+    /// 右键「打开」：系统默认程序打开文件
+    pub fn open_line_file(&self, path: &std::path::Path) {
+        if path.exists() {
+            crate::shell::open_path(path);
+        }
+    }
+
+    /// 右键「在文件夹中显示」：资源管理器 / Finder 选中该文件
+    pub fn reveal_line_file(&self, path: &std::path::Path) {
+        if path.exists() {
+            crate::shell::reveal_path(path);
+        }
+    }
+
+    /// 点缩略图：打开内置图片预览（独立浮层，不受主窗口大小限制）
+    pub fn open_image_view(&self, path: &std::path::Path) {
+        self.image_view.set(Some(path.to_path_buf()));
+    }
+
+    pub fn close_image_view(&self) {
+        self.image_view.set(None);
+    }
+
+    /// 预览窗的上一张/下一张：在当前会话的图片消息间循环切换
+    pub fn image_view_step(&self, forward: bool) {
+        let Some(current) = self.image_view.get_untracked() else {
+            return;
+        };
+
+        let Some(active) = self.active.get_untracked() else {
+            return;
+        };
+
+        // 会话里出现过的图片按消息顺序去重排队
+        let lines = self
+            .history
+            .borrow()
+            .get(&active)
+            .cloned()
+            .unwrap_or_default();
+        let mut paths: Vec<std::path::PathBuf> = Vec::new();
+
+        for line in &lines {
+            if let Some(path) = &line.img {
+                if !paths.contains(path) {
+                    paths.push(path.clone());
+                }
+            }
+        }
+
+        if paths.len() < 2 {
+            return;
+        }
+
+        let next = match paths.iter().position(|path| *path == current) {
+            Some(index) => {
+                let step = if forward { 1 } else { paths.len() - 1 };
+                (index + step) % paths.len()
+            }
+            None => 0,
+        };
+
+        self.image_view.set(Some(paths[next].clone()));
+    }
+
+    /// 图片预览窗口句柄（app.rs 的 500ms 泵用来开/关窗口）
+    pub fn img_window(&self) -> &RefCell<Option<WindowRef>> {
+        &self.img_window
     }
 
     /// 手动补发一条失败的出站消息：行状态回「发送中」，同 id 重发
@@ -1204,12 +1725,14 @@ impl State {
             self.show_lines(&device_id);
         }
 
-        let file = match &line.file {
-            Some((_, path)) if path.exists() => Some(path.clone()),
+        // 图片消息与文件消息一样靠落盘路径补发
+        let file = match (&line.file, &line.img) {
+            (Some((_, path)), _) if path.exists() => Some(path.clone()),
+            (None, Some(path)) if path.exists() => Some(path.clone()),
             _ => None,
         };
 
-        if line.file.is_some() && file.is_none() {
+        if (line.file.is_some() || line.img.is_some()) && file.is_none() {
             // 原文件已不在，没法补发
             if let Ok(mut map) = self.send_results.lock() {
                 map.insert(line_id, LineStatus::Failed);
@@ -1328,7 +1851,7 @@ impl State {
                     }
 
                     let status = {
-                        match ls_core::transfer::send_text(&ip, port, &from, &from_id, &payload, &peer_pk)
+                        match ls_core::transfer::send_text(&ip, port, &from, &from_id, &payload)
                         {
                             Ok(()) => LineStatus::Sent,
                             Err(err) => {
@@ -1409,6 +1932,9 @@ impl State {
         if self.active.get_untracked().as_deref() == Some(device_id) {
             self.lines.set(snapshot);
         }
+
+        // 会话列表（按联系人聚合）也跟着刷新
+        self.conv_tick.set(self.conv_tick.get_untracked().wrapping_add(1));
     }
 
     /// 领一个行号：重启后从库里最大 id 继续
@@ -1437,6 +1963,10 @@ impl State {
                 .file
                 .as_ref()
                 .map(|(_, path)| path.to_string_lossy().to_string()),
+            img_path: line
+                .img
+                .as_ref()
+                .map(|path| path.to_string_lossy().to_string()),
             reply_id: line.reply.as_ref().map(|reply| reply.id as i64),
             reply_text: line.reply.as_ref().map(|reply| reply.text.clone()),
             viewed_at: line.viewed_at,
@@ -1569,6 +2099,21 @@ impl State {
         }
 
         for path in paths {
+            // 拖入的图片按图片消息发（≤3MB），超限只提示
+            if ls_core::settings::is_image_path(&path) {
+                let too_big = std::fs::metadata(&path)
+                    .map(|meta| meta.len() > IMAGE_MAX_BYTES)
+                    .unwrap_or(false);
+
+                if too_big {
+                    self.set_notice("图片超过 3MB，发送失败");
+                    continue;
+                }
+
+                self.send_image_to(peer, path);
+                continue;
+            }
+
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
@@ -1698,6 +2243,15 @@ impl State {
         self.dirty.set(true);
     }
 
+    /// 主面板钉住开关：钉住后不随失焦自动收起
+    pub fn set_pinned(&self, pinned: bool) {
+        log::info!("面板钉住 -> {pinned}");
+
+        self.pinned.set(pinned);
+        self.settings.borrow_mut().panel_pinned = pinned;
+        self.dirty.set(true);
+    }
+
     pub fn set_skin(&self, skin: Skin) {
         self.skin.set(skin);
         self.settings.borrow_mut().pet_skin = skin.key().to_string();
@@ -1774,17 +2328,38 @@ impl State {
             .unwrap_or_else(|| id.to_owned())
     }
 
-    /// 跨会话消息，按时间倒序，显示名在这里补齐。
-    pub fn recent_rows(&self) -> Vec<MessageRow> {
-        let history = self.history.borrow();
+    /// 会话列表：每个联系人一条，按最新一条消息的时间倒序。
+    /// 显示信息（名字/头像/在线）与未读数在这里补齐。
+    pub fn conversations(&self) -> Vec<ConvRow> {
+        // history 是普通 RefCell：读一下计数建立订阅，收发消息才会重绘列表
+        let _tick = self.conv_tick.get();
+        let unread = self.unread_by.get();
 
-        recent_messages(&history)
+        let mut rows = {
+            let history = self.history.borrow();
+            conv_rows(&history, &unread)
+        };
+
+        let devices: HashMap<String, Device> = self
+            .contact_devices()
             .into_iter()
-            .map(|mut row| {
-                row.name = self.resolve_name(&row.id);
-                row
-            })
-            .collect()
+            .map(|device| (device.id.clone(), device))
+            .collect();
+
+        for row in &mut rows {
+            row.name = self.resolve_name(&row.id);
+
+            if let Some(device) = devices.get(&row.id) {
+                row.avatar = device.avatar;
+                row.platform = device.platform;
+                row.online = device.online;
+            } else if row.id == "phone" {
+                // 手机来源（老的无设备号收件）：按手机设备渲染
+                row.platform = Platform::Web;
+            }
+        }
+
+        rows
     }
 
     /// 联系人视图：在线表 + 离线收藏 + 离线聊天联系人，按控制栏条件过滤并排序。
@@ -1923,31 +2498,53 @@ pub fn resolve_lang(settings: &Settings) -> Lang {
         .unwrap_or_else(Lang::detect)
 }
 
-/// 消息列表的一行；`id` 用来点击后打开对应会话
+/// 会话列表的一行：一个联系人一条，摘要取最新一条消息
 #[derive(Debug, Clone, PartialEq)]
-pub struct MessageRow {
+pub struct ConvRow {
     pub id: String,
     pub name: String,
-    pub text: String,
+    /// 内置头像编号（0 = 按首字符渲染）
+    pub avatar: u8,
+    pub platform: Platform,
+    pub online: bool,
+    /// 最新一条消息的摘要（文件/图片/文字）
+    pub preview: String,
     pub at: std::time::Instant,
-    pub outgoing: bool,
+    /// 未读消息数（红点角标）
+    pub unread: u32,
 }
 
-/// 跨会话取全部消息，按时间倒序；`received` 已由 `refresh_inbox` 写入 history，
-/// 这里只读 history，避免同一条收件出现两次。
-pub(crate) fn recent_messages(history: &HashMap<String, Vec<ChatLine>>) -> Vec<MessageRow> {
-    let mut rows: Vec<MessageRow> = history
+/// 最新一条消息的会话摘要
+fn preview_of(line: &ChatLine) -> String {
+    let one_line = |text: &str| text.lines().collect::<Vec<_>>().join(" ");
+
+    match (&line.file, &line.img) {
+        (Some(_), _) => format!("[文件] {}", one_line(&line.text)),
+        (_, Some(_)) => "[图片]".to_owned(),
+        _ => one_line(&line.text),
+    }
+}
+
+/// 按 history 聚合会话行，按最新消息时间倒序；
+/// 名字/头像等显示信息由调用方补齐
+pub(crate) fn conv_rows(
+    history: &HashMap<String, Vec<ChatLine>>,
+    unread: &HashMap<String, u32>,
+) -> Vec<ConvRow> {
+    let mut rows: Vec<ConvRow> = history
         .iter()
-        .flat_map(|(id, lines)| {
-            lines.iter().map(move |line| MessageRow {
+        .filter_map(|(id, lines)| {
+            let last = lines.last()?;
+
+            Some(ConvRow {
                 id: id.clone(),
                 name: id.clone(),
-                text: match &line.file {
-                    Some(_) => format!("[文件] {}", line.text),
-                    None => line.text.clone(),
-                },
-                at: line.at,
-                outgoing: line.outgoing,
+                avatar: 0,
+                platform: Platform::Windows,
+                online: false,
+                preview: preview_of(last),
+                at: last.at,
+                unread: unread.get(id).copied().unwrap_or(0),
             })
         })
         .collect();
@@ -2013,6 +2610,36 @@ pub(crate) fn filter_contacts(
                 || device.id.to_lowercase().contains(&needle)
         })
         .collect()
+}
+
+/// 解码图片文件并縮到最长边 `max_side` 内；解不开（坏文件/不认识的格式）返回 None
+fn decode_thumb(path: &std::path::Path, max_side: u32) -> Option<Thumb> {
+    let bytes = std::fs::read(path).ok()?;
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let width = decoded.width();
+    let height = decoded.height();
+
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let scale = (max_side as f32 / width.max(height) as f32).min(1.0);
+    let side_w = ((width as f32 * scale).round() as u32).max(1);
+    let side_h = ((height as f32 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(
+        &decoded.to_rgba8(),
+        side_w,
+        side_h,
+        image::imageops::FilterType::Triangle,
+    );
+
+    Some(Thumb {
+        width,
+        height,
+        side_w,
+        side_h,
+        rgba: Arc::from(resized.into_raw()),
+    })
 }
 
 /// 行状态 ↔ 库里的整数编码
@@ -2085,6 +2712,7 @@ fn load_history(rows: Vec<StoredMessage>) -> (HashMap<String, Vec<ChatLine>>, u6
                 status,
                 mid: row.mid,
                 file,
+                img: row.img_path.map(std::path::PathBuf::from),
                 reply: match (row.reply_id, row.reply_text) {
                     (Some(id), Some(text)) => Some(ReplyRef {
                         id: id.max(0) as u64,
@@ -2130,7 +2758,7 @@ mod tests {
     }
 
     #[test]
-    fn recent_messages_are_sorted_newest_first() {
+    fn conversations_are_sorted_newest_first() {
         let now = Instant::now();
         let mut history = HashMap::new();
 
@@ -2144,30 +2772,53 @@ mod tests {
                 status: LineStatus::Sent,
                 mid: String::new(),
                 file: None,
+                img: None,
                 reply: None,
                 viewed_at: 0,
             }],
         );
         history.insert(
             "b".to_owned(),
-            vec![ChatLine {
-                outgoing: true,
-                text: "新消息".to_owned(),
-                at: now - Duration::from_secs(2),
-                id: 1,
-                status: LineStatus::Sent,
-                mid: String::new(),
-                file: None,
-                reply: None,
-                viewed_at: 0,
-            }],
+            vec![
+                ChatLine {
+                    outgoing: true,
+                    text: "更早的消息".to_owned(),
+                    at: now - Duration::from_secs(30),
+                    id: 1,
+                    status: LineStatus::Sent,
+                    mid: String::new(),
+                    file: None,
+                    img: None,
+                    reply: None,
+                    viewed_at: 0,
+                },
+                ChatLine {
+                    outgoing: false,
+                    text: "新消息".to_owned(),
+                    at: now - Duration::from_secs(2),
+                    id: 2,
+                    status: LineStatus::Sent,
+                    mid: String::new(),
+                    file: None,
+                    img: None,
+                    reply: None,
+                    viewed_at: 0,
+                },
+            ],
         );
 
-        let rows = recent_messages(&history);
+        let mut unread = HashMap::new();
+        unread.insert("b".to_owned(), 3u32);
 
+        let rows = conv_rows(&history, &unread);
+
+        // 每个联系人一条会话，按各自最新一条消息倒序（不论谁发给谁）
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].text, "新消息");
-        assert_eq!(rows[1].text, "旧消息");
+        assert_eq!(rows[0].id, "b");
+        assert_eq!(rows[0].preview, "新消息");
+        assert_eq!(rows[0].unread, 3);
+        assert_eq!(rows[1].id, "a");
+        assert_eq!(rows[1].unread, 0);
     }
 
     #[test]
@@ -2185,6 +2836,7 @@ mod tests {
                 status: LineStatus::Sent,
                 mid: String::new(),
                 file: None,
+                img: None,
                 reply: None,
                 viewed_at: 0,
             }],

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,10 @@ const POLL: Duration = Duration::from_millis(100);
 const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(239, 77, 78, 69);
 /// 选中网段的单播扫描周期
 const SWEEP_SECS: u64 = 60;
+/// 活跃会话对端的单播名片心跳
+const PING_SECS: u64 = 2;
+/// 广播分档：在线 ≤100 台 2s / ≤500 台 5s / 更多 10s（只影响在线显示新鲜度，不影响收发）
+const TIERS: [(usize, u64); 3] = [(100, 2), (500, 5), (usize::MAX, 10)];
 
 /// 网上一台设备（对界面而言的一个联系人）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,11 +74,43 @@ struct Inner {
     extra: Mutex<Vec<u32>>,
     /// 有新网段要立即扫一遍时置位
     sweep_due: AtomicBool,
+    /// 当前广播间隔（按在线规模分档，run 线程写、peers() 读）
+    announce_secs: AtomicU64,
+    /// 正在聊天的对端 ip：单播名片心跳保持 2s 新鲜
+    active_chat: Mutex<Option<Ipv4Addr>>,
     stop: AtomicBool,
 }
 
+#[derive(Clone)]
 pub struct Discovery {
     inner: Arc<Inner>,
+}
+
+impl Discovery {
+    /// 当前在线对端的 IP（探段验证用：扫完看谁回了名片）
+    pub fn peer_ips(&self) -> Vec<std::net::Ipv4Addr> {
+        let Ok(table) = self.inner.table.lock() else {
+            return Vec::new();
+        };
+
+        table
+            .values()
+            .filter_map(|seen| seen.peer.ip.parse().ok())
+            .collect()
+    }
+
+    /// 某设备的公钥（会话公钥解析用；没有或为空返回 None）
+    pub fn pk_of(&self, id: &str) -> Option<String> {
+        let table = self.inner.table.lock().ok()?;
+        let pk = table.get(id)?.peer.pk.clone();
+
+        (!pk.is_empty()).then_some(pk)
+    }
+
+    /// 本机名片包（探段验证用：对选中网段单播，等对端回话）
+    pub fn announce_packet(&self) -> Option<Vec<u8>> {
+        announce_bytes(&self.inner)
+    }
 }
 
 impl Inner {
@@ -85,6 +121,8 @@ impl Inner {
             web: Mutex::new(Vec::new()),
             extra: Mutex::new(Vec::new()),
             sweep_due: AtomicBool::new(false),
+            announce_secs: AtomicU64::new(ANNOUNCE_SECS),
+            active_chat: Mutex::new(None),
             stop: AtomicBool::new(false),
         }
     }
@@ -155,6 +193,12 @@ impl Inner {
                             continue;
                         }
 
+                        log::info!(
+                            "代播网页设备：{} ({}) 来自 {}",
+                            peer.name.trim(),
+                            peer.id,
+                            from.ip()
+                        );
                         table.insert(
                             peer.id.clone(),
                             Seen {
@@ -192,7 +236,11 @@ impl Inner {
             return Vec::new();
         };
 
-        table.retain(|_, seen| now.duration_since(seen.at).as_secs() <= EXPIRE_SECS * 6);
+        // 在线过期随广播分档放宽：人多广播慢，判定窗口等比放大
+        let announce = self.announce_secs.load(Ordering::Relaxed);
+        let expire = (announce * 3).max(EXPIRE_SECS);
+
+        table.retain(|_, seen| now.duration_since(seen.at).as_secs() <= expire * 6);
 
         let mut peers: Vec<Peer> = table
             .values()
@@ -201,7 +249,7 @@ impl Inner {
                 let mut peer = seen.peer.clone();
 
                 peer.seen_secs = seen_secs;
-                peer.online = seen_secs <= EXPIRE_SECS;
+                peer.online = seen_secs <= expire;
                 peer
             })
             .collect();
@@ -284,6 +332,15 @@ impl Discovery {
         }
 
         self.inner.sweep_due.store(true, Ordering::Relaxed);
+    }
+
+    /// 设置正在聊天的对端：发现线程对其单播名片心跳（None 清除）
+    pub fn set_active_chat(&self, ip: Option<Ipv4Addr>) {
+        if let Ok(mut chat) = self.inner.active_chat.lock() {
+            if *chat != ip {
+                *chat = ip;
+            }
+        }
     }
 
     pub fn peers(&self) -> Vec<Peer> {
@@ -388,11 +445,29 @@ fn run(socket: UdpSocket, inner: Arc<Inner>) {
 
     let mut buffer = [0u8; 2048];
     let mut announced_at: Option<Instant> = None;
+    let mut last_ping: Option<Instant> = None;
     let mut swept_at: Option<Instant> = None;
     let mut replied_at: HashMap<Ipv4Addr, Instant> = HashMap::new();
 
     while !inner.stop.load(Ordering::Relaxed) {
-        let due = announced_at.is_none_or(|at| at.elapsed().as_secs() >= ANNOUNCE_SECS);
+        // 在线规模分档：人多降频（只影响在线显示新鲜度，收发是点对点直连不受影响）
+        let (count, interval) = {
+            let n = inner.table.lock().map(|t| t.len()).unwrap_or(0);
+            let secs = TIERS
+                .iter()
+                .find(|(limit, _)| n <= *limit)
+                .map(|(_, secs)| *secs)
+                .unwrap_or(ANNOUNCE_SECS);
+
+            (n, secs)
+        };
+
+        if inner.announce_secs.load(Ordering::Relaxed) != interval {
+            inner.announce_secs.store(interval, Ordering::Relaxed);
+            log::info!("在线 {count} 台，广播间隔调整为 {interval}s");
+        }
+
+        let due = announced_at.is_none_or(|at| at.elapsed().as_secs() >= interval);
 
         if due {
             if let Some(bytes) = announce_bytes(&inner) {
@@ -424,6 +499,21 @@ fn run(socket: UdpSocket, inner: Arc<Inner>) {
             }
 
             swept_at = Some(Instant::now());
+        }
+
+        // 活跃会话：对端单播名片心跳，双方在线状态保持 2s 新鲜（与分档无关）
+        if last_ping.is_none_or(|at| at.elapsed().as_secs() >= PING_SECS) {
+            let target = inner
+                .active_chat
+                .lock()
+                .ok()
+                .and_then(|guard| *guard);
+
+            if let (Some(bytes), Some(ip)) = (announce_bytes(&inner), target) {
+                let _ = socket.send_to(&bytes, SocketAddr::from((ip, DISCOVER_PORT)));
+            }
+
+            last_ping = Some(Instant::now());
         }
 
         loop {
@@ -515,7 +605,15 @@ fn maybe_reply(
         SocketAddr::V6(_) => return,
     };
 
-    if own_nets.contains(&u32::from(ip)) {
+    // 本机网段的广播不需要回话；但活跃会话对端的单播心跳要回，对方才追得上我们的状态
+    let chatting = inner
+        .active_chat
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .is_some_and(|target| target == ip);
+
+    if own_nets.contains(&u32::from(ip)) && !chatting {
         return;
     }
 

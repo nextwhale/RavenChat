@@ -1,13 +1,13 @@
-//! 「消息」tab：所有会话的消息按时间倒序平铺。
+//! 「会话」tab：按联系人聚合的会话列表，按最新一条消息的时间倒序。
 
 use std::rc::Rc;
 
 use ls_core::i18n::tr;
 use nsh_core::prelude::*;
 
-use crate::panel::{ago, ellipsize_by};
-use crate::state::State;
-use crate::theme;
+use crate::panel::{ago, ellipsize, ellipsize_by};
+use crate::state::{ConvRow, State};
+use crate::{theme, widgets};
 
 pub fn content(s: &Rc<State>, dark: bool) -> AnyElement {
     let state = s.clone();
@@ -20,7 +20,7 @@ pub fn content(s: &Rc<State>, dark: bool) -> AnyElement {
 }
 
 fn list(s: &Rc<State>, dark: bool) -> AnyElement {
-    let rows = s.recent_rows();
+    let rows = s.conversations();
     let t = tr(s.lang.get());
 
     if rows.is_empty() {
@@ -40,36 +40,108 @@ fn list(s: &Rc<State>, dark: bool) -> AnyElement {
     for row in rows {
         let open_state = s.clone();
         let id = row.id.clone();
-        let label = ellipsize_by(&format!("{}:{}", row.name, row.text), 214.0);
-        let time = ago(row.at);
 
-        column = column.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .w_full()
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(theme::RADIUS_ITEM))
-                .bg(move || theme::surface(dark))
-                .border(px(1.0))
-                .border_color(move || theme::line(dark))
-                .on_press(move || open_state.open_chat(&id))
-                .child(
-                    text(label)
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(theme::FS_SMALL))
-                        .text_color(move || theme::text_color(dark)),
-                )
-                .child(
-                    text(time)
-                        .text_size(px(theme::FS_SMALL - 1.0))
-                        .text_color(|| theme::muted()),
-                ),
-        );
+        column = column.child(row_view(row, dark, move || open_state.open_chat(&id)));
     }
 
     column.into_element()
+}
+
+/// 一条会话：头像 + 昵称 + 摘要，右侧时间与未读红点
+fn row_view(row: ConvRow, dark: bool, on_open: impl Fn() + 'static) -> AnyElement {
+    let name = row.name.clone();
+    let preview = ellipsize_by(&row.preview, 124.0);
+    let time = ago(row.at);
+    let unread = row.unread;
+    let online = row.online;
+
+    // 右侧一列：时间在上，有未读才显示红点
+    let mut side = view().flex_col().flex_shrink_0().items_end().gap(px(4.0)).child(
+        text(time)
+            .text_size(px(theme::FS_SMALL - 1.0))
+            .text_color(|| theme::muted()),
+    );
+
+    if unread > 0 {
+        side = side.child(unread_badge(unread));
+    }
+
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .w_full()
+        .px(px(10.0))
+        .py(px(7.0))
+        .rounded(px(theme::RADIUS_ITEM))
+        .bg(move || theme::surface(dark))
+        .border(px(1.0))
+        .border_color(move || theme::line(dark))
+        // 悬停：背景与描边各亮一档
+        .hover(move |style| {
+            style
+                .bg(theme::surface_hover(dark))
+                .border_color(theme::line_hover(dark))
+        })
+        .on_press(move || on_open())
+        .child(widgets::avatar(
+            name.clone(),
+            row.avatar,
+            36.0,
+            row.online,
+            dark,
+            Some(row.platform.kind()),
+        ))
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .gap(px(2.0))
+                .child(
+                    text(ellipsize(&name))
+                        .flex_1()
+                        .truncate()
+                        .text_size(px(theme::FS_SMALL))
+                        .text_color(move || {
+                            if online {
+                                theme::text_color(dark)
+                            } else {
+                                theme::muted()
+                            }
+                        }),
+                )
+                .child(
+                    text(preview)
+                        .flex_1()
+                        .truncate()
+                        .text_size(px(theme::FS_SMALL - 1.0))
+                        .text_color(|| theme::muted()),
+                ),
+        )
+        .child(side.into_element())
+        .into_element()
+}
+
+/// 未读红点：红底白字角标，超过 99 显示「99+」
+fn unread_badge(count: u32) -> AnyElement {
+    let label = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
+
+    view()
+        .min_w(px(17.0))
+        .h(px(16.0))
+        .px(px(5.0))
+        .rounded(px(8.0))
+        .items_center()
+        .justify_center()
+        .bg(|| theme::danger())
+        .child(
+            text(label)
+                .text_size(px(10.0))
+                .text_color(|| theme::white()),
+        )
+        .into_element()
 }

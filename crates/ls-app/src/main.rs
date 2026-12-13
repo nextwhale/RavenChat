@@ -4,6 +4,7 @@
 mod app;
 mod avatar;
 mod icons;
+mod imageview;
 mod logo;
 mod model;
 mod panel;
@@ -11,6 +12,7 @@ mod pet;
 mod platform;
 mod preview;
 mod qr;
+mod shell;
 mod state;
 mod theme;
 mod widgets;
@@ -36,6 +38,31 @@ const MAIN_WINDOW: &str = r#"{
 unsafe extern "system" {
     fn CreateMutexW(attrs: *const core::ffi::c_void, inherit: i32, name: *const u16) -> isize;
     fn GetLastError() -> u32;
+    fn AttachConsole(pid: u32) -> i32;
+    fn SetConsoleCtrlHandler(
+        handler: Option<unsafe extern "system" fn(event: u32) -> i32>,
+        add: i32,
+    ) -> i32;
+}
+
+/// GUI 子系统进程默认不附加父进程的控制台，`cargo r` 时按 Ctrl+C
+/// 只会杀掉 cargo 自己，本进程收不到事件继续常驻。
+/// 这里主动附加父控制台并注册 Ctrl 处理器，让 Ctrl+C 能把应用一起带走；
+/// 双击/开机自启等无控制台场景 AttachConsole 失败，无副作用。
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn on_console_event(_event: u32) -> i32 {
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "windows")]
+fn attach_console_ctrl_exit() {
+    const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
+            SetConsoleCtrlHandler(Some(on_console_event), 1);
+        }
+    }
 }
 
 /// 已有实例在跑就不再开第二个：双宠物窗口叠在一起，
@@ -56,6 +83,7 @@ fn already_running() -> bool {
 #[cfg(target_os = "windows")]
 fn main() -> std::process::ExitCode {
     init_logging();
+    attach_console_ctrl_exit();
 
     if already_running() {
         log::warn!("已有一个轻传在运行，这个副本直接退出");

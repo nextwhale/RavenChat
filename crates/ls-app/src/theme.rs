@@ -54,6 +54,24 @@ pub fn line(dark: bool) -> Rgba {
     }
 }
 
+/// 行悬停面：次级面再亮一档（列表行 hover 用）
+pub fn surface_hover(dark: bool) -> Rgba {
+    if dark {
+        rgb(0xffffff).alpha(0.13)
+    } else {
+        rgb(0x000000).alpha(0.07)
+    }
+}
+
+/// 行悬停描边：静态描边再亮一档
+pub fn line_hover(dark: bool) -> Rgba {
+    if dark {
+        rgb(0xffffff).alpha(0.22)
+    } else {
+        rgb(0x000000).alpha(0.18)
+    }
+}
+
 /// 开关轨道（关闭态）：浅色模式下白底白轨道等于没有，这里给足灰度
 pub fn track(dark: bool) -> Rgba {
     if dark {

@@ -5,6 +5,7 @@
 //!
 //! 只面向局域网、不带认证：收件放行与否由调用方（信任列表）决定，这里只负责搬字节。
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -147,6 +148,8 @@ pub fn serve(
     download_dir: PathBuf,
     port: u16,
     keys: Option<CryptoKeys>,
+    host_id: String,
+    pk_by_id: PkLookup,
 ) -> std::io::Result<Server> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
 
@@ -154,13 +157,19 @@ pub fn serve(
 
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
+    let pk_cache: PkCache = Arc::new(Mutex::new(HashMap::new()));
 
     std::thread::Builder::new()
         .name("ls-web".into())
         .spawn(move || {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _peer)) => {
+                    Ok((mut stream, peer)) => {
+                        // Windows 上 accept 出来的连接会继承监听 socket 的非阻塞模式，
+                        // 不切回阻塞的话，读请求体时空读就报 WSAEWOULDBLOCK(10035)，
+                        // 大文件上传必然中途断掉
+                        let _ = stream.set_nonblocking(false);
+
                         // 一个请求一条连接，处理慢一点也不能卡住别人
                         let inbox = Arc::clone(&inbox);
                         let offers = Arc::clone(&offers);
@@ -168,9 +177,26 @@ pub fn serve(
                         let mirror = Arc::clone(&mirror);
                         let dir = download_dir.clone();
                         let keys = keys.clone();
+                        let host_id = host_id.clone();
+                        let pk_by_id = Arc::clone(&pk_by_id);
+                        let pk_cache = Arc::clone(&pk_cache);
 
                         std::thread::spawn(move || {
-                            handle(stream, inbox, offers, web, mirror, dir, keys)
+                            if let Err(err) = stream.set_read_timeout(Some(Duration::from_secs(10))) {
+                                log::warn!("[{peer}] 设置读超时失败：{err}");
+                            }
+
+                            let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+
+                            let Some(request) = read_request(&mut stream, peer) else {
+                                log::warn!("[{peer}] 请求解析失败（连接中断/超大请求/不完整）");
+                                return;
+                            };
+
+                            handle(
+                                stream, request, peer, inbox, offers, web, mirror, dir, keys,
+                                host_id, pk_by_id, pk_cache,
+                            )
                         });
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -186,20 +212,18 @@ pub fn serve(
 
 fn handle(
     mut stream: TcpStream,
+    request: Request,
+    peer: std::net::SocketAddr,
     inbox: Inbox,
     offers: Offers,
     web: WebHub,
     mirror: PeerMirror,
     dir: PathBuf,
     keys: Option<CryptoKeys>,
+    host_id: String,
+    pk_by_id: PkLookup,
+    pk_cache: PkCache,
 ) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-
-    let Some(request) = read_request(&mut stream) else {
-        return;
-    };
-
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => respond(&mut stream, 302, "text/plain; charset=utf-8", b"", Some("/m")),
         ("GET", "/m") => {
@@ -217,17 +241,52 @@ fn handle(
 
             respond(&mut stream, 200, "text/html; charset=utf-8", page.as_bytes(), None);
         }
+        ("GET", "/api/pk") => {
+            // 会话握手：对端首次收密文缺公钥时来这里取一次
+            let pk = keys.as_ref().map(|k| k.pk.as_str()).unwrap_or("");
+            let body = format!("{{\"id\":\"{host_id}\",\"pk\":\"{pk}\"}}");
+
+            respond(&mut stream, 200, "application/json", body.as_bytes(), None);
+        }
         ("POST", "/api/text") => {
             let mut text = String::from_utf8_lossy(&request.body).trim().to_owned();
 
-            // 端到端密文：用发送方公钥（查询参数 pk）+ 本机私钥解出；
-            // 解不开/缺材料保持原文，界面上不至于丢消息
+            // 端到端密文：发送方公钥按「随消息带（网页端/旧版）→ 会话缓存 → 发现表 → 向发送方现拉」找；
+            // 缓存解不开说明对方可能换了密钥对，强制重拉一次；全程失败显示更新提示，不上屏乱码
             if text.starts_with(crate::crypto::MARKER) {
-                if let (Some(keys), Some(pk)) = (keys.as_ref(), request.query("pk").as_deref()) {
-                    if let Some(key) = crate::crypto::shared_key(&keys.sk, pk) {
-                        if let Some(decrypted) = crate::crypto::open(&key, &text) {
-                            text = decrypted;
+                let from_id = request.query("id").unwrap_or_default();
+                let sender_ip = peer.ip();
+
+                let mut sender_pk = match request.query("pk") {
+                    Some(pk) if !pk.is_empty() => Some(pk),
+                    _ => pk_cache
+                        .lock()
+                        .ok()
+                        .and_then(|cache| cache.get(&from_id).cloned())
+                        .or_else(|| (pk_by_id)(&from_id)),
+                };
+
+                let mut opened = try_open(&keys, &sender_pk, &text);
+
+                if opened.is_none() && request.query("pk").is_none() {
+                    sender_pk = fetch_pk(sender_ip);
+                    opened = try_open(&keys, &sender_pk, &text);
+                }
+
+                match opened {
+                    Some(decrypted) => {
+                        // 解开的公钥记进会话缓存，后续消息不再交换
+                        if let (Some(pk), Ok(mut cache)) = (sender_pk, pk_cache.lock()) {
+                            cache.insert(from_id, pk);
                         }
+                        text = decrypted;
+                    }
+                    None => {
+                        log::warn!(
+                            "LSE1 密文解不开（本机有密钥={}，来源 {sender_ip}）",
+                            keys.is_some()
+                        );
+                        text = DECRYPT_FAILED_TEXT.to_owned();
                     }
                 }
             }
@@ -273,6 +332,12 @@ fn handle(
                 },
             );
 
+            log::info!(
+                "[{peer}] 收到文件提议：{} ({size}B) from={}",
+                request.query("name").unwrap_or_default(),
+                request.query("from").unwrap_or_default()
+            );
+
             let body = format!(r#"{{"ok":true,"id":"{id}"}}"#);
             respond(&mut stream, 200, "application/json", body.as_bytes(), None);
         }
@@ -288,6 +353,7 @@ fn handle(
             let name = safe_name(&raw);
 
             if request.body.is_empty() {
+                log::warn!("[{peer}] 文件上传被拒：请求体为空 name={name}");
                 respond(&mut stream, 400, "application/json", br#"{"ok":false}"#, None);
                 return;
             }
@@ -297,9 +363,21 @@ fn handle(
                 .and_then(|_| std::fs::write(&path, &request.body));
 
             if written.is_err() {
+                log::warn!(
+                    "[{peer}] 文件落盘失败：{} ({}B)",
+                    path.display(),
+                    request.body.len()
+                );
                 respond(&mut stream, 500, "application/json", br#"{"ok":false}"#, None);
                 return;
             }
+
+            log::info!(
+                "[{peer}] 文件接收完成：{} ({}B) from={}",
+                path.display(),
+                request.body.len(),
+                request.query("from").unwrap_or_default()
+            );
 
             // 这次上传对应的提议到此结束
             if let Some(token) = request.query("token") {
@@ -341,6 +419,10 @@ fn handle(
             };
 
             web.set_pk(&id, &request.query("pk").unwrap_or_default());
+            log::info!(
+                "网页设备注册：{name} ({id}) device={device} 有公钥={}",
+                request.query("pk").is_some()
+            );
             web.register(WebPeer { id, name, device });
             respond(&mut stream, 200, "application/json", br#"{"ok":true}"#, None);
         }
@@ -466,7 +548,7 @@ fn handle(
                 Some(peer) => {
                     let port = if peer.port == 0 { PORT } else { peer.port };
 
-                    send_text(&peer.ip, port, &from, &from_id, &text, "").is_ok()
+                    send_text(&peer.ip, port, &from, &from_id, &text).is_ok()
                 }
                 // 镜像里没有：多半是同一宿主上的另一台网页设备，直接暂存
                 None => {
@@ -636,15 +718,27 @@ impl Request {
     }
 }
 
-fn read_request(stream: &mut TcpStream) -> Option<Request> {
+fn read_request(stream: &mut TcpStream, peer: std::net::SocketAddr) -> Option<Request> {
     let mut buffer = Vec::with_capacity(1024);
     let mut chunk = [0u8; 4096];
     let mut head_end = None;
 
     while head_end.is_none() {
-        let read = stream.read(&mut chunk).ok()?;
+        let read = match stream.read(&mut chunk) {
+            Ok(read) => read,
+            Err(err) => {
+                log::warn!("[{peer}] 读请求头失败：{err}");
+                return None;
+            }
+        };
 
         if read == 0 {
+            // 池化连接复用撞上服务器关闭时，浏览器会连上就断，静默放行不刷日志
+            if buffer.is_empty() {
+                return None;
+            }
+
+            log::warn!("[{peer}] 连接在请求头中途关闭（已收 {}B）", buffer.len());
             return None;
         }
 
@@ -652,6 +746,7 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
         head_end = find(&buffer, b"\r\n\r\n");
 
         if buffer.len() > 64 * 1024 {
+            log::warn!("[{peer}] 请求头超过 64KB，拒绝");
             return None;
         }
     }
@@ -691,9 +786,24 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut body = buffer[(head_end + 4)..].to_vec();
 
     while body.len() < length {
-        let read = stream.read(&mut chunk).ok()?;
+        let read = match stream.read(&mut chunk) {
+            Ok(read) => read,
+            Err(err) => {
+                log::warn!(
+                    "[{peer}] 读请求体中断：{err}（已收 {} / {length} B，{}）",
+                    body.len(),
+                    request_first_line(&head)
+                );
+                return None;
+            }
+        };
 
         if read == 0 {
+            log::warn!(
+                "[{peer}] 客户端在传完前断开：已收 {} / {length} B，{}",
+                body.len(),
+                request_first_line(&head)
+            );
             break;
         }
 
@@ -709,6 +819,11 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
         headers,
         body,
     })
+}
+
+/// 日志用的请求首行，截短防刷屏
+fn request_first_line(head: &str) -> String {
+    head.lines().next().unwrap_or("").chars().take(120).collect()
 }
 
 /// Accept-Language → 页面语言：取权重最高的第一项，zh* 算中文，其余非空算英文
@@ -762,25 +877,41 @@ fn respond(
 
 /* ---------- 客户端：发给别的设备 ---------- */
 
-pub fn send_text(
-    addr: &str,
-    port: u16,
-    from: &str,
-    from_id: &str,
-    text: &str,
-    pk: &str,
-) -> std::io::Result<()> {
-    // pk 非空时随请求带上：接收端用它派生对称密钥解 LSE1: 密文
-    let pk_param = if pk.is_empty() {
-        String::new()
-    } else {
-        format!("&pk={}", percent_encode(pk))
-    };
+/// LSE1 密文解不开时上屏的提示（双语兜底，不显示乱码）
+const DECRYPT_FAILED_TEXT: &str =
+    "[消息解密失败，请更新为最新版本 / Message decryption failed — please update to the latest version]";
+
+/// 设备 id → 公钥的查询闭包（宿主用发现表回答）
+pub type PkLookup = std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// 会话公钥缓存（serve 生命周期内）：首次解析后保存，后续消息不再交换
+type PkCache = std::sync::Arc<Mutex<HashMap<String, String>>>;
+
+fn try_open(keys: &Option<CryptoKeys>, pk: &Option<String>, text: &str) -> Option<String> {
+    let keys = keys.as_ref()?;
+    let pk = pk.as_deref()?;
+
+    crate::crypto::shared_key(&keys.sk, pk).and_then(|key| crate::crypto::open(&key, text))
+}
+
+/// 首次会话兜底：向发送方要一次公钥（GET /api/pk）
+fn fetch_pk(ip: std::net::IpAddr) -> Option<String> {
+    let request = format!("GET /api/pk HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n\r\n");
+    let body = exchange(&ip.to_string(), PORT, request.as_bytes()).ok()?;
+
+    let start = body.find("\"pk\":\"")? + 6;
+    let rest = &body[start..];
+    let end = rest.find('"')?;
+
+    Some(rest[..end].to_owned())
+}
+
+pub fn send_text(addr: &str, port: u16, from: &str, from_id: &str, text: &str) -> std::io::Result<()> {
+    // 不再随消息带公钥：会话开始时接收端按 from_id 从发现表/握手端点解析一次并缓存
     let request = format!(
-        "POST /api/text?from={}&id={}{} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/text?from={}&id={} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         percent_encode(from),
         percent_encode(from_id),
-        pk_param,
         text.len(),
         text
     );
@@ -1122,6 +1253,8 @@ mod tests {
             download.clone(),
             port,
             None,
+            "dev-host".to_owned(),
+            Arc::new(|_: &str| None::<String>),
         )
         .unwrap();
 
@@ -1180,6 +1313,8 @@ mod tests {
             dir.path().join("downloads"),
             port,
             None,
+            "dev-host".to_owned(),
+            Arc::new(|_: &str| None::<String>),
         )
         .unwrap();
 
@@ -1243,6 +1378,8 @@ mod tests {
             dir.path().join("downloads"),
             port,
             None,
+            "dev-host".to_owned(),
+            Arc::new(|_: &str| None::<String>),
         )
         .unwrap();
 
@@ -1278,7 +1415,7 @@ mod tests {
         assert_eq!(page_lang(""), None);
     }
 
-    /// 端到端加密文字：发送方封密文带公钥，接收方用私钥解出明文
+    /// 端到端加密文字：会话公钥模式——消息不带公钥，接收端按发送方 id 从发现表解析并缓存
     #[test]
     fn encrypted_text_roundtrip() {
         let port = free_port();
@@ -1286,6 +1423,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (sk_sender, pk_sender) = crate::crypto::keypair();
         let (sk_receiver, pk_receiver) = crate::crypto::keypair();
+
+        // 模拟发现表：dev-a 的公钥可查（公钥随广播分发）
+        let lookup: PkLookup = {
+            let pk_sender = pk_sender.clone();
+
+            Arc::new(move |id: &str| (id == "dev-a").then(|| pk_sender.clone()))
+        };
+
         let _server = serve(
             Arc::clone(&inbox),
             offers(),
@@ -1297,13 +1442,15 @@ mod tests {
                 sk: sk_receiver,
                 pk: pk_receiver.clone(),
             }),
+            "dev-b".to_owned(),
+            lookup,
         )
         .unwrap();
 
-        // 发送方用自己的私钥 + 对方公钥派生密钥，封出密文
+        // 发送方用自己的私钥 + 对方公钥派生密钥，封出密文；消息本身不带公钥
         let key = crate::crypto::shared_key(&sk_sender, &pk_receiver).unwrap();
         let sealed = crate::crypto::seal(&key, "悄悄话").unwrap();
-        send_text("127.0.0.1", port, "甲", "dev-a", &sealed, &pk_sender).unwrap();
+        send_text("127.0.0.1", port, "甲", "dev-a", &sealed).unwrap();
 
         for _ in 0..100 {
             let items = inbox.lock().unwrap();
@@ -1318,6 +1465,53 @@ mod tests {
         }
 
         panic!("加密消息没到达");
+    }
+
+    /// 解不开的密文不上屏乱码：显示更新提示
+    #[test]
+    fn undecryptable_text_shows_hint() {
+        let port = free_port();
+        let inbox = inbox();
+        let dir = tempfile::tempdir().unwrap();
+        let (sk_receiver, pk_receiver) = crate::crypto::keypair();
+        let _server = serve(
+            Arc::clone(&inbox),
+            offers(),
+            WebHub::new(),
+            mirror(),
+            dir.path().join("downloads"),
+            port,
+            Some(CryptoKeys {
+                sk: sk_receiver,
+                pk: pk_receiver,
+            }),
+            "dev-b".to_owned(),
+            Arc::new(|_: &str| None::<String>),
+        )
+        .unwrap();
+
+        // 用一把没人认识的密钥封密文，且发现表里查不到发送方公钥
+        let sealed = crate::crypto::seal(&[9u8; 32], "秘密").unwrap();
+        send_text("127.0.0.1", port, "甲", "dev-x", &sealed).unwrap();
+
+        for _ in 0..100 {
+            let items = inbox.lock().unwrap();
+
+            if !items.is_empty() {
+                assert!(
+                    items[0].text.contains("解密失败"),
+                    "要显示更新提示而不是乱码：{}",
+                    items[0].text
+                );
+                assert!(!items[0].text.contains("LSE1:"), "不能把密文原样上屏");
+                return;
+            }
+
+            drop(items);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        panic!("消息没到达");
     }
 
     /// 网页链路加密：浏览器注册公钥后 poll 下发密文、relay 收密文解出明文
@@ -1345,6 +1539,8 @@ mod tests {
                 sk: sk_host.clone(),
                 pk: pk_host.clone(),
             }),
+            "dev-b".to_owned(),
+            Arc::new(|_: &str| None::<String>),
         )
         .unwrap();
 

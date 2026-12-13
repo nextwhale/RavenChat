@@ -119,6 +119,7 @@ pub fn Root() -> impl IntoElement {
             peers.burn_tick();
             peers.poll_subnets();
             sync_offer_window(&peers);
+            sync_image_view(&peers);
         });
 
         // 有未读/待确认文件时，托盘图标每 600ms 明暗翻一次
@@ -153,6 +154,24 @@ pub fn Root() -> impl IntoElement {
 }
 
 /* ---------- 面板 ---------- */
+
+/// 只显示面板（每次都走完整 show 路径），绝不隐藏；双击宠物与右键菜单「主窗口」用。
+/// 不信任 state().visible——隐藏后状态可能与实际不符，只 focus 会永远出不来
+fn show_panel(s: &Rc<State>) {
+    if let Some(panel) = s.panel.borrow().clone() {
+        let (x, y) = place(s, None);
+        s.panel_at.set(Some((x, y)));
+        s.shown_at.set(Some(std::time::Instant::now()));
+        panel.set_bounds(frame(x, y));
+        panel.show();
+        panel.focus();
+        s.mark_inbox_seen();
+        return;
+    }
+
+    // 还没开过面板：走一次完整的创建
+    toggle_panel(s, None);
+}
 
 fn toggle_panel(s: &Rc<State>, anchor: Option<Bounds<Points>>) {
     // 已经开着：再点托盘就关掉
@@ -190,6 +209,11 @@ fn toggle_panel(s: &Rc<State>, anchor: Option<Bounds<Points>>) {
             let blur_state = s.clone();
             panel.on_focus_change(move |focused| {
                 if focused {
+                    return;
+                }
+
+                // 钉住模式：失焦不收起
+                if blur_state.pinned.get_untracked() {
                     return;
                 }
 
@@ -417,6 +441,79 @@ fn offer_window(x: f32, y: f32) -> nsh_core::element::desktop::Window {
         .content(crate::panel::offer_content)
 }
 
+/* ---------- 图片预览 ---------- */
+
+/// 点开缩略图后的内置预览窗；关掉（image_view 清空）就隐藏，窗口留着复用
+fn sync_image_view(s: &Rc<State>) {
+    let open = s.image_view.get_untracked().is_some();
+
+    if !open {
+        if let Some(win) = s.img_window().borrow().as_ref() {
+            if win.state().map(|state| state.visible) == Some(true) {
+                win.hide();
+            }
+        }
+
+        return;
+    }
+
+    if let Some(win) = s.img_window().borrow().clone() {
+        if win.state().is_some() {
+            if win.state().map(|state| state.visible) != Some(true) {
+                win.show();
+            }
+
+            return;
+        }
+
+        s.img_window().replace(None);
+    }
+
+    let (x, y) = image_view_place();
+
+    if let Some(win) = open_window(image_view_window(x, y)) {
+        s.img_window().replace(Some(win));
+        log::info!("图片预览已打开");
+    }
+}
+
+/// 居中于主显示器工作区
+fn image_view_place() -> (f32, f32) {
+    let area = displays().first().map(|display| display.visible_bounds);
+
+    let (work_x, work_y, work_w, work_h) = match area {
+        Some(area) => (
+            area.origin.x.0,
+            area.origin.y.0,
+            area.size.width.0,
+            area.size.height.0,
+        ),
+        None => (0.0, 0.0, 1920.0, 1080.0),
+    };
+
+    (
+        work_x + ((work_w - crate::imageview::WIDTH) / 2.0).max(0.0),
+        work_y + ((work_h - crate::imageview::HEIGHT) / 2.0).max(0.0),
+    )
+}
+
+fn image_view_window(x: f32, y: f32) -> nsh_core::element::desktop::Window {
+    let mut attrs = WindowAttributes::default();
+    attrs.transparent = Some(true);
+    attrs.shadow = Some(true);
+    attrs.close_on_blur = Some(false);
+    // 普通层级：允许被别的窗口盖住，不常驻置顶
+    attrs.resizable = Some(false);
+
+    window()
+        .id("imgview")
+        .kind(WindowKind::Dialog)
+        .default_size(size(px(crate::imageview::WIDTH), px(crate::imageview::HEIGHT)))
+        .default_position(WindowPosition::At(point(Points(x), Points(y))))
+        .attributes(attrs)
+        .content(crate::imageview::content)
+}
+
 /* ---------- 桌宠 ---------- */
 
 fn pump(s: &Rc<State>) {
@@ -426,7 +523,11 @@ fn pump(s: &Rc<State>) {
 
     // 面板开着、前台已经换成别的程序就收起。
     // 不依赖焦点事件：NOACTIVATE 的窗口有时压根拿不到焦点，就永远收不起来。
-    if enabled && crate::platform::foreground_is_other_process() {
+    // 钉住模式下跳过：面板固定显示
+    if enabled
+        && !s.pinned.get_untracked()
+        && crate::platform::foreground_is_other_process()
+    {
         let pending = s.shown_at.get().is_some_and(|at| {
             at.elapsed() > std::time::Duration::from_millis(400) && s.panel.borrow().is_some()
         });
@@ -482,8 +583,30 @@ fn pump(s: &Rc<State>) {
 
                 s.mark_inbox_seen();
             }
+            // 双击宠物本体 = 打开主窗口（只显示不切换：第一次单击可能
+            // 已把面板叫出来，这里再 toggle 就变成隐藏了）
+            Event::DoubleClick => {
+                s.ring.set(false);
+                show_panel(s);
+            }
+            // 宠物右键菜单（Windows 原生弹层）的选择结果
+            Event::MenuAction(cmd) => {
+                s.ring.set(false);
+
+                if cmd == 1 {
+                    show_panel(s);
+                } else if (10..13).contains(&cmd) {
+                    let skin = match cmd {
+                        11 => crate::pet::Skin::Whale,
+                        12 => crate::pet::Skin::Boat,
+                        _ => crate::pet::Skin::Kangaroo,
+                    };
+
+                    s.set_skin(skin);
+                }
+            }
             Event::RightClick { .. } => {
-                // 面板钉在托盘处：右键也只把面板开到托盘位置
+                // macOS 后端没有原生弹层：右键仍把面板开到托盘位置
                 toggle_panel(s, None);
             }
             Event::Moved { x, y } => {
@@ -552,7 +675,15 @@ fn bubble_for(s: &Rc<State>) -> Option<Bubble> {
 
     let body = match item.kind {
         ls_core::transfer::Kind::Text => item.text.clone(),
-        ls_core::transfer::Kind::File => format!("[文件] {}", item.text),
+        ls_core::transfer::Kind::File => {
+            let path = item.path.clone().unwrap_or_default();
+
+            if ls_core::settings::is_image_path(&path) {
+                "[图片]".to_owned()
+            } else {
+                format!("[文件] {}", item.text)
+            }
+        }
     };
 
     Some(Bubble {
