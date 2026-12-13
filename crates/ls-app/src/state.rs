@@ -2001,7 +2001,7 @@ impl State {
         self.drag_peers.borrow().clone()
     }
 
-    /// 「在线设备 + 最近聊过的联系人」组合，最多 8 个。
+    /// 「在线设备 + 最近聊过的联系人」组合，最多 `RING_MAX`（7）个。
     /// 单击宠物展开的环形与拖文件时的环形共用这一份列表，
     /// 让用户点开就是最近可能要联系的人，而不是只显示当前广播到的设备。
     pub fn ring_devices(&self) -> Vec<Device> {
@@ -2014,9 +2014,9 @@ impl State {
         let mut recent = self.chat_contacts.get_untracked();
         recent.sort_by_key(|chat| std::cmp::Reverse(chat.chat_at));
 
-        // 在线不够八个时补最近聊过的（离线也要能选，发送方不拦）
+        // 在线不够时补最近聊过的（离线也要能选，发送方不拦）
         for chat in recent {
-            if devices.len() >= 8 {
+            if devices.len() >= crate::platform::overlay::RING_MAX {
                 break;
             }
 
@@ -2044,7 +2044,7 @@ impl State {
             });
         }
 
-        devices.truncate(8);
+        devices.truncate(crate::platform::overlay::RING_MAX);
         devices
     }
 

@@ -555,7 +555,7 @@ fn pump(s: &Rc<State>) {
         match event {
             Event::Click => {
                 // 单击宠物：展开 / 收起「最近在线联系人」环形。
-                // 环形内容见 peers_for_ring（在线设备 + 最近聊过的联系人，最多 8 个）。
+                // 环形内容见 peers_for_ring（在线设备 + 最近聊过的联系人，最多 RING_MAX 个）。
                 // 即使此刻一个设备都没发现，也照常展开——拖文件进来时可直接选最近联系人；
                 // 若既没设备也没最近联系人，环形为空，再退回打开面板的联系人页。
                 let next = !s.ring.get_untracked();
@@ -698,11 +698,11 @@ fn peers_for_ring(s: &Rc<State>) -> Vec<Peer> {
     discs(&s.ring_devices())
 }
 
-/// 设备列表 → 环形头像（首字符 + 在线点），最多 8 个
+/// 设备列表 → 环形头像（首字符 + 在线点），最多 `RING_MAX` 个
 fn discs(devices: &[Device]) -> Vec<Peer> {
     devices
         .iter()
-        .take(8)
+        .take(overlay::RING_MAX)
         .map(|peer| Peer {
             initial: peer
                 .name

@@ -21,6 +21,8 @@ pub const RING: f32 = 340.0;
 pub const AVATAR: f32 = 44.0;
 /// 头像圆心到环形中心的距离（逻辑像素）
 pub const ORBIT: f32 = 80.0;
+/// 环形最多摆几个头像（在线设备 + 最近联系，超出按最近优先截断）
+pub const RING_MAX: usize = 7;
 /// alpha 低于这个值的地方，鼠标点击要穿透到桌面
 const PASS_THROUGH_ALPHA: u8 = 96;
 /// 按下与抬起位移不超过这个值算点击（逻辑像素）
@@ -230,14 +232,19 @@ fn draw_ring(pixmap: &mut Pixmap, ring: &Ring, scale: f32) {
 
 /* ---------- 头顶气泡 ---------- */
 
-/// 气泡卡片在 340 画布里的位置（逻辑坐标），水平居中于宠物头顶
-const BUBBLE_LEFT: f32 = 85.0;
-const BUBBLE_TOP: f32 = 4.0;
-const BUBBLE_WIDTH: f32 = 170.0;
-const BUBBLE_HEIGHT: f32 = 54.0;
-const BUBBLE_RADIUS: f32 = 14.0;
+/// 气泡卡片在 340 画布里的位置（逻辑坐标）。
+/// 与环形头像同一坐标系：render 已把宠物平移 (RING−PET)/2，环形直接用 340 空间。
+/// 水平居中于宠物头顶（宠物中心 x = RING/2）；尾巴尖悬在红点徽标上方
+const BUBBLE_WIDTH: f32 = 184.0;
+const BUBBLE_HEIGHT: f32 = 58.0;
 /// 尾巴朝下指向宠物；点到尾巴也算点气泡
 const BUBBLE_TAIL: f32 = 12.0;
+const BUBBLE_LEFT: f32 = (RING - BUBBLE_WIDTH) / 2.0;
+/// 卡片顶 y=58 → 尾巴底 ≈136，正好在 badge（圆心 y=142、半径 8）上方
+const BUBBLE_TOP: f32 = 58.0;
+const BUBBLE_RADIUS: f32 = 16.0;
+/// 左侧品牌色强调条宽
+const BUBBLE_ACCENT: f32 = 3.5;
 
 /// 点是否落在气泡卡片上（逻辑坐标）
 pub fn bubble_hit(x: f32, y: f32) -> bool {
@@ -249,10 +256,24 @@ pub fn bubble_hit(x: f32, y: f32) -> bool {
 
 fn draw_bubble(pixmap: &mut Pixmap, bubble: &Bubble, scale: f32) {
     let transform = Transform::from_scale(scale, scale);
-    let card = (22, 25, 32, 240);
     let cx = BUBBLE_LEFT + BUBBLE_WIDTH / 2.0;
+    // 尾巴从卡片下缘内收处起笔，尖端垂到宠物头顶
+    let tail_top = BUBBLE_TOP + BUBBLE_HEIGHT - 4.0;
+    let tail_tip = BUBBLE_TOP + BUBBLE_HEIGHT + BUBBLE_TAIL - 4.0;
 
-    // 底衬投影：让卡片从任意桌面壁纸上浮起来
+    // ① 双层柔影：外层大扩散、内层贴近卡片，桌面壁纸再花也浮得起来
+    gfx::fill(
+        pixmap,
+        &gfx::round_rect(
+            BUBBLE_LEFT - 3.0,
+            BUBBLE_TOP + 6.0,
+            BUBBLE_WIDTH + 6.0,
+            BUBBLE_HEIGHT + 6.0,
+            BUBBLE_RADIUS + 4.0,
+        ),
+        (8, 10, 16, 46),
+        transform,
+    );
     gfx::fill(
         pixmap,
         &gfx::round_rect(
@@ -260,27 +281,28 @@ fn draw_bubble(pixmap: &mut Pixmap, bubble: &Bubble, scale: f32) {
             BUBBLE_TOP + 3.0,
             BUBBLE_WIDTH + 2.0,
             BUBBLE_HEIGHT + 2.0,
-            BUBBLE_RADIUS + 1.0,
+            BUBBLE_RADIUS + 2.0,
         ),
-        (0, 0, 0, 70),
+        (8, 10, 16, 60),
         transform,
     );
 
-    // 尾巴：朝下指着宠物头顶
+    // ② 尾巴：贝塞尔收腰的圆滑小三角，颜色跟卡片一致
     let mut builder = tiny_skia::PathBuilder::new();
-    builder.move_to(cx - 9.0, BUBBLE_TOP + BUBBLE_HEIGHT - 6.0);
-    builder.line_to(cx + 9.0, BUBBLE_TOP + BUBBLE_HEIGHT - 6.0);
-    builder.line_to(cx, BUBBLE_TOP + BUBBLE_HEIGHT + BUBBLE_TAIL - 4.0);
+    builder.move_to(cx - 10.0, tail_top);
+    builder.cubic_to(cx - 4.0, tail_top + 6.0, cx - 3.0, tail_tip - 4.0, cx, tail_tip);
+    builder.cubic_to(cx + 3.0, tail_tip - 4.0, cx + 4.0, tail_top + 6.0, cx + 10.0, tail_top);
     builder.close();
     if let Some(tail) = builder.finish() {
-        gfx::fill(pixmap, &tail, card, transform);
+        gfx::fill(pixmap, &tail, (26, 30, 40, 246), transform);
     }
 
-    // 卡片本体 + 高光描边
-    gfx::fill(
+    // ③ 卡片本体：深灰微渐变玻璃底 + 高光描边
+    gfx::fill_gradient(
         pixmap,
         &gfx::round_rect(BUBBLE_LEFT, BUBBLE_TOP, BUBBLE_WIDTH, BUBBLE_HEIGHT, BUBBLE_RADIUS),
-        card,
+        ((BUBBLE_LEFT, BUBBLE_TOP), (BUBBLE_LEFT, BUBBLE_TOP + BUBBLE_HEIGHT)),
+        ((34, 39, 52, 248), (23, 26, 35, 248)),
         transform,
     );
     gfx::stroke(
@@ -293,15 +315,47 @@ fn draw_bubble(pixmap: &mut Pixmap, bubble: &Bubble, scale: f32) {
             BUBBLE_RADIUS - 0.75,
         ),
         1.5,
-        (255, 255, 255, 46),
+        (255, 255, 255, 52),
         transform,
     );
 
-    // 两行：发送人（品牌蓝）+ 正文（亮白）
-    let text_x = (BUBBLE_LEFT + 14.0) * scale;
-    let text_w = (BUBBLE_WIDTH - 28.0) * scale;
-    super::text::line(pixmap, &bubble.title, text_x, (BUBBLE_TOP + 15.0) * scale, 11.0 * scale, text_w, (122, 162, 255));
-    super::text::line(pixmap, &bubble.body, text_x, (BUBBLE_TOP + 36.0) * scale, 13.0 * scale, text_w, (233, 237, 245));
+    // ④ 左侧品牌蓝强调条：贴左缘的圆角竖条，上下留呼吸
+    gfx::fill(
+        pixmap,
+        &gfx::round_rect(
+            BUBBLE_LEFT + 7.0,
+            BUBBLE_TOP + 12.0,
+            BUBBLE_ACCENT,
+            BUBBLE_HEIGHT - 24.0,
+            BUBBLE_ACCENT / 2.0,
+        ),
+        (96, 145, 255, 235),
+        transform,
+    );
+
+    // ⑤ 文本：发送人（品牌蓝）+ 正文（亮白），左缘避开强调条。
+    // 行 y 是**垂直中心**（text::line 按 ascent+descent 居中），
+    // 标题中心 17、正文中心 40，13px 正文下沿 ≈ 46.5 < 58，留在卡片内
+    let text_x = (BUBBLE_LEFT + 17.0) * scale;
+    let text_w = (BUBBLE_WIDTH - 30.0) * scale;
+    super::text::line(
+        pixmap,
+        &bubble.title,
+        text_x,
+        (BUBBLE_TOP + 17.0) * scale,
+        11.0 * scale,
+        text_w,
+        (126, 166, 255),
+    );
+    super::text::line(
+        pixmap,
+        &bubble.body,
+        text_x,
+        (BUBBLE_TOP + 40.0) * scale,
+        13.0 * scale,
+        text_w,
+        (236, 240, 248),
+    );
 }
 
 /* ---------- 变换 ---------- */
@@ -590,7 +644,7 @@ mod tests {
         let pixmap = render(&scene, 1.0);
 
         assert!(
-            pixmap.pixel(170, 30).unwrap().alpha() > 200,
+            pixmap.pixel(170, 87).unwrap().alpha() > 200,
             "卡片中心应当不透明"
         );
         // 展开态会把 alpha=0 垫成 1 以便命中（肉眼不可见）
@@ -599,17 +653,17 @@ mod tests {
             "画布四角必须透明"
         );
         assert!(
-            pixmap.pixel(60, 30).unwrap().alpha() <= 1,
+            pixmap.pixel(60, 87).unwrap().alpha() <= 1,
             "卡片左侧外应透明"
         );
     }
 
     #[test]
     fn bubble_hit_matches_card_bounds() {
-        assert!(bubble_hit(170.0, 30.0), "卡片中心应可点击");
-        assert!(bubble_hit(170.0, 60.0), "尾巴应可点击");
-        assert!(!bubble_hit(70.0, 30.0), "卡片左侧外不应命中");
-        assert!(!bubble_hit(170.0, 80.0), "尾巴下方外不应命中");
+        assert!(bubble_hit(170.0, 87.0), "卡片中心应可点击");
+        assert!(bubble_hit(170.0, 128.0), "尾巴应可点击");
+        assert!(!bubble_hit(60.0, 87.0), "卡片左侧外不应命中");
+        assert!(!bubble_hit(170.0, 145.0), "尾巴下方外不应命中");
     }
 
     #[test]

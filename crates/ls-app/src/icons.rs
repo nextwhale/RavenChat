@@ -557,28 +557,33 @@ fn from_vector(kind: Icon, side: u32, color: Rgba) -> Vec<u8> {
                 pixmap.stroke_path(&path, &paint, &stroke, t, None);
             }
         }
-        // 图钉：斜置大头钉（针帽 + 锥体 + 针尖），矢量兜底
+        // 图钉：竖直大头钉，对齐 Windows Segoe MDL2 U+E718「Pinned」字形：
+        // 扁宽帽盘 + 中央细针，针尖收到底。旧版画成斜置船钉，观感完全不同
         Icon::Pin => {
-            // 针帽（圆头）
-            if let Some(path) = circle(10.0, 9.0, 3.2) {
+            // 帽盘：顶端圆弧、下缘平直，比针身宽得多
+            let mut cap = PathBuilder::new();
+            cap.move_to(5.2, 10.2);
+            cap.cubic_to(5.2, 5.6, 18.8, 5.6, 18.8, 10.2);
+            cap.close();
+
+            if let Some(path) = cap.finish() {
                 pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
             }
 
-            // 锥体：针帽下沿收窄到底尖
-            let mut builder = PathBuilder::new();
-            builder.move_to(7.6, 11.4);
-            builder.line_to(12.4, 11.4);
-            builder.line_to(11.6, 16.0);
-            builder.line_to(8.4, 16.0);
-            builder.close();
-
-            if let Some(path) = builder.finish() {
+            // 针身：细柱从帽盘中央垂下
+            if let Some(path) = rect_f(11.2, 10.2, 1.6, 5.6) {
                 pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
             }
 
-            // 针尖
-            if let Some(path) = line(11.2, 15.4, 15.5, 19.0) {
-                pixmap.stroke_path(&path, &paint, &stroke, t, None);
+            // 针尖：细锥收到底点
+            let mut tip = PathBuilder::new();
+            tip.move_to(11.2, 15.8);
+            tip.line_to(12.8, 15.8);
+            tip.line_to(12.0, 19.4);
+            tip.close();
+
+            if let Some(path) = tip.finish() {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
             }
         }
     }
@@ -596,6 +601,16 @@ fn line(x1: f32, y1: f32, x2: f32, y2: f32) -> Option<tiny_skia::Path> {
 fn circle(cx: f32, cy: f32, radius: f32) -> Option<tiny_skia::Path> {
     let mut builder = PathBuilder::new();
     builder.push_circle(cx, cy, radius);
+    builder.finish()
+}
+
+fn rect_f(x: f32, y: f32, width: f32, height: f32) -> Option<tiny_skia::Path> {
+    let mut builder = PathBuilder::new();
+    builder.move_to(x, y);
+    builder.line_to(x + width, y);
+    builder.line_to(x + width, y + height);
+    builder.line_to(x, y + height);
+    builder.close();
     builder.finish()
 }
 

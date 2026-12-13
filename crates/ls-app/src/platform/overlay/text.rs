@@ -126,13 +126,18 @@ pub fn line(
             return true;
         }
 
+        // swash 的 placement.top 从基线**向上**量：位图第 0 行在
+        // 基线上方 placement.top 像素处，所以这里是减号
+        let left = (cursor + image.placement.left as f32).round() as i32;
+        let top = (baseline - image.placement.top as f32).round() as i32;
+
         blend(
             pixmap,
             &image.data,
             image.placement.width,
             image.placement.height,
-            (cursor + image.placement.left as f32).round() as i32,
-            (baseline + image.placement.top as f32).round() as i32,
+            left,
+            top,
             color,
         );
 

@@ -30,7 +30,7 @@ mod backend {
     pub fn set_visible(_: bool) {}
 }
 
-pub use paint::{Bubble, Peer, Ring, Scene};
+pub use paint::{Bubble, Peer, Ring, Scene, RING_MAX};
 
 /// 主线程消费的鼠标事件；坐标都是**屏幕物理像素**
 #[derive(Debug, Clone, PartialEq)]
