@@ -523,7 +523,10 @@ fn pump(s: &Rc<State>) {
 
     // 面板开着、前台已经换成别的程序就收起。
     // 不依赖焦点事件：NOACTIVATE 的窗口有时压根拿不到焦点，就永远收不起来。
-    // 钉住模式下跳过：面板固定显示
+    // macOS 的菜单栏应用没有「激活」，点自己面板时前台可能仍是别的 App，
+    // 所以 mac 只在 set_pinned 取消钉住时补收，这里不判前台。
+    // 钉住模式下跳过：面板固定显示。
+    #[cfg(target_os = "windows")]
     if enabled
         && !s.pinned.get_untracked()
         && crate::platform::foreground_is_other_process()

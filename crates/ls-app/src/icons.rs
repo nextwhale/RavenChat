@@ -557,33 +557,30 @@ fn from_vector(kind: Icon, side: u32, color: Rgba) -> Vec<u8> {
                 pixmap.stroke_path(&path, &paint, &stroke, t, None);
             }
         }
-        // 图钉：竖直大头钉，对齐 Windows Segoe MDL2 U+E718「Pinned」字形：
-        // 扁宽帽盘 + 中央细针，针尖收到底。旧版画成斜置船钉，观感完全不同
+        // 图钉：对齐 Segoe MDL2 U+E718「Pinned」的外形——斜置图钉：
+        // 横向拉长的圆帽压在左上，细针从帽体下沿穿出指向右下
         Icon::Pin => {
-            // 帽盘：顶端圆弧、下缘平直，比针身宽得多
-            let mut cap = PathBuilder::new();
-            cap.move_to(5.2, 10.2);
-            cap.cubic_to(5.2, 5.6, 18.8, 5.6, 18.8, 10.2);
-            cap.close();
+            let head = rotate_deg(-40.0, 10.4, 9.4);
 
-            if let Some(path) = cap.finish() {
-                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+            // 圆帽：横向拉长的椭圆，旋转后像斜放的图钉头
+            if let Some(path) = gfx_oval(10.4, 9.4, 6.4, 3.7) {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, mul_t(t, head), None);
             }
 
-            // 针身：细柱从帽盘中央垂下
-            if let Some(path) = rect_f(11.2, 10.2, 1.6, 5.6) {
-                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+            // 针杆：从帽体中心斜向穿出（随帽体一起旋转成竖直向下）
+            if let Some(path) = rect_f(9.4, 9.4, 2.0, 8.2) {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, mul_t(t, head), None);
             }
 
-            // 针尖：细锥收到底点
+            // 针尖：末段收细
             let mut tip = PathBuilder::new();
-            tip.move_to(11.2, 15.8);
-            tip.line_to(12.8, 15.8);
-            tip.line_to(12.0, 19.4);
+            tip.move_to(9.4, 17.6);
+            tip.line_to(11.4, 17.6);
+            tip.line_to(10.4, 20.0);
             tip.close();
 
             if let Some(path) = tip.finish() {
-                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+                pixmap.fill_path(&path, &paint, FillRule::Winding, mul_t(t, head), None);
             }
         }
     }
@@ -602,6 +599,39 @@ fn circle(cx: f32, cy: f32, radius: f32) -> Option<tiny_skia::Path> {
     let mut builder = PathBuilder::new();
     builder.push_circle(cx, cy, radius);
     builder.finish()
+}
+
+/// 椭圆（微小圆角近似圆形帽）
+fn gfx_oval(cx: f32, cy: f32, rx: f32, ry: f32) -> Option<tiny_skia::Path> {
+    let mut builder = PathBuilder::new();
+    builder.push_oval(tiny_skia::Rect::from_ltrb(cx - rx, cy - ry, cx + rx, cy + ry)?);
+    builder.finish()
+}
+
+/// 绕 (cx, cy) 旋转 `deg` 度的变换
+fn rotate_deg(deg: f32, cx: f32, cy: f32) -> Transform {
+    let r = deg.to_radians();
+    let (sin, cos) = r.sin_cos();
+    Transform::from_row(
+        cos,
+        sin,
+        -sin,
+        cos,
+        cx - cos * cx + sin * cy,
+        cy - sin * cx - cos * cy,
+    )
+}
+
+/// 外层变换 `outer` 再叠加 `inner`（先 inner 后 outer）
+fn mul_t(outer: Transform, inner: Transform) -> Transform {
+    Transform::from_row(
+        outer.sx * inner.sx + outer.kx * inner.ky,
+        outer.ky * inner.sx + outer.sy * inner.ky,
+        outer.sx * inner.kx + outer.kx * inner.sy,
+        outer.ky * inner.kx + outer.sy * inner.sy,
+        outer.sx * inner.tx + outer.kx * inner.ty + outer.tx,
+        outer.ky * inner.tx + outer.sy * inner.ty + outer.ty,
+    )
 }
 
 fn rect_f(x: f32, y: f32, width: f32, height: f32) -> Option<tiny_skia::Path> {
@@ -778,3 +808,21 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &bigger), "不同尺寸应是另一份");
     }
 }
+
+#[cfg(test)]
+mod probe_pin {
+    use super::*;
+
+    #[test]
+    #[ignore = "manual probe"]
+    fn dump_pin() {
+        let px = raster(Icon::Pin, 48, nsh_core::color::rgb(0x99a1af));
+        let mut ppm = format!("P6\n48 48\n255\n").into_bytes();
+        for chunk in px.chunks_exact(4) {
+            if chunk[3] > 40 { ppm.extend_from_slice(&[chunk[0], chunk[1], chunk[2]]); }
+            else { ppm.extend_from_slice(&[255, 255, 255]); }
+        }
+        std::fs::write("/tmp/pin4.ppm", ppm).unwrap();
+    }
+}
+

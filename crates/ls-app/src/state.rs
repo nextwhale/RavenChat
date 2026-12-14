@@ -2243,13 +2243,26 @@ impl State {
         self.dirty.set(true);
     }
 
-    /// 主面板钉住开关：钉住后不随失焦自动收起
+    /// 主面板钉住开关：钉住后不随失焦自动收起；
+    /// 取消钉住时若前台已经是别的应用，立刻补一次收起。
+    /// macOS 的菜单栏（Accessory）应用永远不会成为系统前台，
+    /// 面板也一直是 App 的 key window——`on_focus_change` 不触发、
+    /// `state().focused` 恒为 true，只能按「前台是不是本 App」判。
     pub fn set_pinned(&self, pinned: bool) {
         log::info!("面板钉住 -> {pinned}");
 
         self.pinned.set(pinned);
         self.settings.borrow_mut().panel_pinned = pinned;
         self.dirty.set(true);
+
+        if !pinned && crate::platform::foreground_is_other_process() {
+            log::info!("取消钉住且前台已切走，收起面板");
+            self.commit_name();
+
+            if let Some(panel) = self.panel.borrow().as_ref() {
+                panel.hide();
+            }
+        }
     }
 
     pub fn set_skin(&self, skin: Skin) {
