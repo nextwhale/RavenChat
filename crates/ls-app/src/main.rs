@@ -164,9 +164,9 @@ fn main() -> std::process::ExitCode {
 }
 
 /// 窗口子系统没有 stderr，`env_logger::init()` 默认写 stderr 等于扔掉；
-/// 改成写 `%TEMP%\ravenchat.log`，双击启动也能事后查。
+/// 改成写 `%TEMP%\RavenChat.log`，双击启动也能事后查。
 fn init_logging() {
-    let path = std::env::temp_dir().join("ravenchat.log");
+    let path = std::env::temp_dir().join("RavenChat.log");
     let Ok(file) = std::fs::File::create(&path) else {
         return;
     };

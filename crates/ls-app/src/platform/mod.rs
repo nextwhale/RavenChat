@@ -59,7 +59,7 @@ pub fn foreground_is_other_process() -> bool {
             let name: *mut AnyObject = msg_send![front, localizedName];
             let name = ns_string(name);
 
-            return name.as_deref() != Some("ravenchat");
+            return name.as_deref() != Some("RavenChat");
         }
 
         ns_string(id).as_deref() != Some(APP_ID)

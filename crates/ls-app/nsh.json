@@ -1,7 +1,7 @@
 {
   "name": "渡鸦",
   "id": "com.qingchuan.localsender",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "build": 1,
   "rust": ".",
   "root": "App",

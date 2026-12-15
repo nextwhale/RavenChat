@@ -6,7 +6,7 @@ edition = "2024"
 license.workspace = true
 
 [[bin]]
-name = "ravenchat"
+name = "RavenChat"
 path = "src/main.rs"
 
 # 鸿蒙（nshm 打包链）入口：lib crate 暴露 `#[native_module]` 与根组件，

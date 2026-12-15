@@ -32,8 +32,8 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: ravenchat-linux
-          path: target/release/ravenchat
+          name: RavenChat-linux
+          path: target/release/RavenChat
 
   macos:
     # Mac 适配验证：本机是 Windows，macOS 编译只能在 CI 上过
@@ -58,8 +58,8 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: ravenchat-macos
-          path: target/release/ravenchat
+          name: RavenChat-macos
+          path: target/release/RavenChat
 
   windows:
     runs-on: windows-latest
@@ -83,5 +83,5 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: ravenchat-windows
-          path: target/release/ravenchat.exe
+          name: RavenChat-windows
+          path: target/release/RavenChat.exe
