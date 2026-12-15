@@ -1,0 +1,48 @@
+name: hap
+
+# 鸿蒙 HAP 只有本机（nshm + DevEco 工具链）能打，GitHub runner 上没有这套环境，
+# 所以预构建的未签名 HAP 放在 dist/harmonyos/，由这个工作流挂到指定 tag 的 Release。
+on:
+  push:
+    branches: [main]
+    paths: ["dist/harmonyos/**"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 挂到哪个 tag 的 Release（例如 v0.0.1）
+        required: true
+        default: v0.0.1
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    env:
+      # push 触发时没有输入，用当前要挂的 tag
+      TAG: ${{ inputs.tag || 'v0.0.1' }}
+    steps:
+      # 仓库是 SHA-256 对象格式，runner 自带的 git 只支持 SHA-1，走 API tarball
+      - name: 取源码
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar xz --strip-components=1
+      - name: 按 tag 重命名
+        shell: bash
+        run: |
+          version="${TAG#v}"
+          asset="RavenChat-$version-harmonyos-arm64-unsigned.hap"
+          cp dist/harmonyos/RavenChat-harmonyos-arm64-unsigned.hap "$asset"
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - uses: softprops/action-gh-release@v2
+        with:
+          # 只挂产物，不改 Release 标题与说明
+          tag_name: ${{ env.TAG }}
+          files: ${{ env.ASSET }}
+          fail_on_unmatched_files: true

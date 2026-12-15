@@ -66,6 +66,28 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # 鸿蒙包在 dist/harmonyos/ 里预构建（runner 上没有 nshm + DevEco 工具链），
+      # 取一次源码把它拿到手，再和三个桌面产物一起发布
+      - name: 取源码
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar xz --strip-components=1
+      - name: 重命名鸿蒙包
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          src="dist/harmonyos/RavenChat-harmonyos-arm64-unsigned.hap"
+          if [ -f "$src" ]; then
+            version="${TAG#v}"
+            mv "$src" "dist/harmonyos/RavenChat-$version-harmonyos-arm64-unsigned.hap"
+          else
+            echo "没有预构建的鸿蒙包，跳过"
+          fi
       - uses: actions/download-artifact@v4
         with:
           path: dist
