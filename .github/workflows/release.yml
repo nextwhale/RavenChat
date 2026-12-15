@@ -14,14 +14,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: local-sender-nsh
-            asset: local-sender-nsh-linux
+            artifact: ravenchat
+            asset: ravenchat-linux
           - os: macos-latest
-            artifact: local-sender-nsh
-            asset: local-sender-nsh-macos
+            artifact: ravenchat
+            asset: ravenchat-macos
           - os: windows-latest
-            artifact: local-sender-nsh.exe
-            asset: local-sender-nsh.exe
+            artifact: ravenchat.exe
+            asset: ravenchat.exe
     runs-on: ${{ matrix.os }}
     steps:
       # 仓库是 SHA-256 对象格式，runner 自带的 git 只支持 SHA-1，走 git 协议的

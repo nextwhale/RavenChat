@@ -32,8 +32,8 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: local-sender-nsh-linux
-          path: target/release/local-sender-nsh
+          name: ravenchat-linux
+          path: target/release/ravenchat
 
   macos:
     # Mac 适配验证：本机是 Windows，macOS 编译只能在 CI 上过
@@ -58,8 +58,8 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: local-sender-nsh-macos
-          path: target/release/local-sender-nsh
+          name: ravenchat-macos
+          path: target/release/ravenchat
 
   windows:
     runs-on: windows-latest
@@ -83,5 +83,5 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: local-sender-nsh-windows
-          path: target/release/local-sender-nsh.exe
+          name: ravenchat-windows
+          path: target/release/ravenchat.exe
