@@ -53,7 +53,7 @@ impl Default for Scene {
     }
 }
 
-/// 头顶气泡：发送人 + 内容，卡片里分两行显示。
+/// 头顶气泡：发送人 + 最多三行正文，卡片大小随内容自适应。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bubble {
     pub title: String,
@@ -230,36 +230,94 @@ fn draw_ring(pixmap: &mut Pixmap, ring: &Ring, scale: f32) {
 
 /* ---------- 头顶气泡 ---------- */
 
-/// 气泡卡片在 340 画布里的位置（逻辑坐标），水平居中于宠物头顶
-const BUBBLE_LEFT: f32 = 85.0;
-const BUBBLE_TOP: f32 = 4.0;
-const BUBBLE_WIDTH: f32 = 170.0;
-const BUBBLE_HEIGHT: f32 = 54.0;
-const BUBBLE_RADIUS: f32 = 14.0;
-/// 尾巴朝下指向宠物；点到尾巴也算点气泡
+/// 卡片最大宽度（逻辑坐标）：再长就折行
+const BUBBLE_MAX_WIDTH: f32 = 224.0;
+/// 再短的消息也至少这么宽，避免卡片缩成一粒药丸
+const BUBBLE_MIN_WIDTH: f32 = 104.0;
+/// 卡片圆角
+const BUBBLE_RADIUS: f32 = 15.0;
+/// 尾巴长度：尾巴尖指向宠物头顶
 const BUBBLE_TAIL: f32 = 12.0;
+/// 尾巴尖离宠物上沿留一点空隙
+const BUBBLE_GAP: f32 = 8.0;
+const BUBBLE_PAD_X: f32 = 13.0;
+const BUBBLE_PAD_TOP: f32 = 10.0;
+const BUBBLE_PAD_BOTTOM: f32 = 11.0;
+const TITLE_SIZE: f32 = 11.0;
+const TITLE_HEIGHT: f32 = 14.0;
+const BODY_SIZE: f32 = 13.0;
+const BODY_HEIGHT: f32 = 18.0;
+const BODY_GAP: f32 = 4.0;
+/// 正文最多三行，再多就省略
+const BODY_MAX_LINES: usize = 3;
 
-/// 点是否落在气泡卡片上（逻辑坐标）
-pub fn bubble_hit(x: f32, y: f32) -> bool {
-    x >= BUBBLE_LEFT
-        && x <= BUBBLE_LEFT + BUBBLE_WIDTH
-        && y >= BUBBLE_TOP
-        && y <= BUBBLE_TOP + BUBBLE_HEIGHT + BUBBLE_TAIL
+/// 气泡的排版结果（逻辑坐标），绘制与命中测试共用，避免两处各算一遍
+struct BubbleLayout {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    title: String,
+    lines: Vec<String>,
+}
+
+fn bubble_layout(bubble: &Bubble, scale: f32) -> BubbleLayout {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+
+    let title = bubble.title.trim().to_owned();
+    let max_text = (BUBBLE_MAX_WIDTH - BUBBLE_PAD_X * 2.0) * scale;
+    let lines = super::text::wrap(&bubble.body, BODY_SIZE * scale, max_text, BODY_MAX_LINES);
+
+    // 卡片宽度贴合内容：标题与正文里最宽的一行
+    let body_width = lines
+        .iter()
+        .map(|line| super::text::measure(line, BODY_SIZE * scale))
+        .fold(0.0, f32::max);
+    let text_width = super::text::measure(&title, TITLE_SIZE * scale).max(body_width);
+    let width = (text_width / scale + BUBBLE_PAD_X * 2.0)
+        .clamp(BUBBLE_MIN_WIDTH, BUBBLE_MAX_WIDTH);
+
+    let rows = lines.len().max(1) as f32;
+    let height = BUBBLE_PAD_TOP + TITLE_HEIGHT + BODY_GAP + rows * BODY_HEIGHT + BUBBLE_PAD_BOTTOM;
+    // 尾巴尖贴着宠物头顶，卡片从尾巴向上长
+    let top = (RING - PET) / 2.0 - BUBBLE_GAP - BUBBLE_TAIL - height;
+
+    BubbleLayout {
+        left: (RING - width) / 2.0,
+        top,
+        width,
+        height,
+        title,
+        lines,
+    }
+}
+
+/// 点是否落在气泡卡片或尾巴上（逻辑坐标）
+pub fn bubble_hit(bubble: &Bubble, x: f32, y: f32, scale: f32) -> bool {
+    let layout = bubble_layout(bubble, scale);
+
+    x >= layout.left
+        && x <= layout.left + layout.width
+        && y >= layout.top
+        && y <= layout.top + layout.height + BUBBLE_TAIL
 }
 
 fn draw_bubble(pixmap: &mut Pixmap, bubble: &Bubble, scale: f32) {
+    let layout = bubble_layout(bubble, scale);
     let transform = Transform::from_scale(scale, scale);
-    let card = (22, 25, 32, 240);
-    let cx = BUBBLE_LEFT + BUBBLE_WIDTH / 2.0;
+    let card_top = (30, 34, 44, 246);
+    let card_bottom = (23, 26, 33, 246);
+    let cx = layout.left + layout.width / 2.0;
+    let bottom = layout.top + layout.height;
 
     // 底衬投影：让卡片从任意桌面壁纸上浮起来
     gfx::fill(
         pixmap,
         &gfx::round_rect(
-            BUBBLE_LEFT - 1.0,
-            BUBBLE_TOP + 3.0,
-            BUBBLE_WIDTH + 2.0,
-            BUBBLE_HEIGHT + 2.0,
+            layout.left - 1.0,
+            layout.top + 3.0,
+            layout.width + 2.0,
+            layout.height + 2.0,
             BUBBLE_RADIUS + 1.0,
         ),
         (0, 0, 0, 70),
@@ -268,28 +326,36 @@ fn draw_bubble(pixmap: &mut Pixmap, bubble: &Bubble, scale: f32) {
 
     // 尾巴：朝下指着宠物头顶
     let mut builder = tiny_skia::PathBuilder::new();
-    builder.move_to(cx - 9.0, BUBBLE_TOP + BUBBLE_HEIGHT - 6.0);
-    builder.line_to(cx + 9.0, BUBBLE_TOP + BUBBLE_HEIGHT - 6.0);
-    builder.line_to(cx, BUBBLE_TOP + BUBBLE_HEIGHT + BUBBLE_TAIL - 4.0);
+    builder.move_to(cx - 9.0, bottom - 6.0);
+    builder.line_to(cx + 9.0, bottom - 6.0);
+    builder.line_to(cx, bottom + BUBBLE_TAIL - 4.0);
     builder.close();
+
     if let Some(tail) = builder.finish() {
-        gfx::fill(pixmap, &tail, card, transform);
+        gfx::fill(pixmap, &tail, card_bottom, transform);
     }
 
-    // 卡片本体 + 高光描边
-    gfx::fill(
+    // 卡片本体：轻微上浅下深，像被光从头顶照到
+    gfx::fill_gradient(
         pixmap,
-        &gfx::round_rect(BUBBLE_LEFT, BUBBLE_TOP, BUBBLE_WIDTH, BUBBLE_HEIGHT, BUBBLE_RADIUS),
-        card,
+        &gfx::round_rect(
+            layout.left,
+            layout.top,
+            layout.width,
+            layout.height,
+            BUBBLE_RADIUS,
+        ),
+        ((layout.left, layout.top), (layout.left, bottom)),
+        (card_top, card_bottom),
         transform,
     );
     gfx::stroke(
         pixmap,
         &gfx::round_rect(
-            BUBBLE_LEFT + 0.75,
-            BUBBLE_TOP + 0.75,
-            BUBBLE_WIDTH - 1.5,
-            BUBBLE_HEIGHT - 1.5,
+            layout.left + 0.75,
+            layout.top + 0.75,
+            layout.width - 1.5,
+            layout.height - 1.5,
             BUBBLE_RADIUS - 0.75,
         ),
         1.5,
@@ -297,11 +363,39 @@ fn draw_bubble(pixmap: &mut Pixmap, bubble: &Bubble, scale: f32) {
         transform,
     );
 
-    // 两行：发送人（品牌蓝）+ 正文（亮白）
-    let text_x = (BUBBLE_LEFT + 14.0) * scale;
-    let text_w = (BUBBLE_WIDTH - 28.0) * scale;
-    super::text::line(pixmap, &bubble.title, text_x, (BUBBLE_TOP + 15.0) * scale, 11.0 * scale, text_w, (122, 162, 255));
-    super::text::line(pixmap, &bubble.body, text_x, (BUBBLE_TOP + 36.0) * scale, 13.0 * scale, text_w, (233, 237, 245));
+    // 发送人（品牌蓝）+ 正文（亮白），正文最多三行
+    let text_x = (layout.left + BUBBLE_PAD_X) * scale;
+    let text_w = (layout.width - BUBBLE_PAD_X * 2.0) * scale;
+    let title_center = layout.top + BUBBLE_PAD_TOP + TITLE_HEIGHT / 2.0;
+
+    super::text::line(
+        pixmap,
+        &layout.title,
+        text_x,
+        title_center * scale,
+        TITLE_SIZE * scale,
+        text_w,
+        (129, 168, 255),
+    );
+
+    for (index, line) in layout.lines.iter().enumerate() {
+        let center = layout.top
+            + BUBBLE_PAD_TOP
+            + TITLE_HEIGHT
+            + BODY_GAP
+            + BODY_HEIGHT * index as f32
+            + BODY_HEIGHT / 2.0;
+
+        super::text::line(
+            pixmap,
+            line,
+            text_x,
+            center * scale,
+            BODY_SIZE * scale,
+            text_w,
+            (236, 240, 248),
+        );
+    }
 }
 
 /* ---------- 变换 ---------- */
@@ -579,18 +673,23 @@ mod tests {
 
     #[test]
     fn bubble_card_is_opaque_inside_and_clear_outside() {
+        let bubble = Bubble {
+            title: "小王".into(),
+            body: "这是一段很长很长的消息用来验证超宽时会不会省略后面的内容".into(),
+        };
         let scene = Scene {
-            bubble: Some(Bubble {
-                title: "小王".into(),
-                body: "这是一段很长很长的消息用来验证超宽时会不会省略后面的内容".into(),
-            }),
+            bubble: Some(bubble.clone()),
             ..Scene::default()
         };
 
         let pixmap = render(&scene, 1.0);
+        let layout = bubble_layout(&bubble, 1.0);
+
+        let center_x = (layout.left + layout.width / 2.0) as u32;
+        let center_y = (layout.top + layout.height / 2.0) as u32;
 
         assert!(
-            pixmap.pixel(170, 30).unwrap().alpha() > 200,
+            pixmap.pixel(center_x, center_y).unwrap().alpha() > 200,
             "卡片中心应当不透明"
         );
         // 展开态会把 alpha=0 垫成 1 以便命中（肉眼不可见）
@@ -599,17 +698,75 @@ mod tests {
             "画布四角必须透明"
         );
         assert!(
-            pixmap.pixel(60, 30).unwrap().alpha() <= 1,
+            pixmap
+                .pixel((layout.left - 10.0) as u32, center_y)
+                .unwrap()
+                .alpha()
+                <= 1,
             "卡片左侧外应透明"
         );
     }
 
     #[test]
     fn bubble_hit_matches_card_bounds() {
-        assert!(bubble_hit(170.0, 30.0), "卡片中心应可点击");
-        assert!(bubble_hit(170.0, 60.0), "尾巴应可点击");
-        assert!(!bubble_hit(70.0, 30.0), "卡片左侧外不应命中");
-        assert!(!bubble_hit(170.0, 80.0), "尾巴下方外不应命中");
+        let bubble = Bubble {
+            title: "小王".into(),
+            body: "在吗".into(),
+        };
+        let layout = bubble_layout(&bubble, 1.0);
+        let center_x = layout.left + layout.width / 2.0;
+
+        assert!(
+            bubble_hit(&bubble, center_x, layout.top + layout.height / 2.0, 1.0),
+            "卡片中心应可点击"
+        );
+        assert!(
+            bubble_hit(&bubble, center_x, layout.top + layout.height + 6.0, 1.0),
+            "尾巴应可点击"
+        );
+        assert!(
+            !bubble_hit(&bubble, layout.left - 10.0, layout.top + 10.0, 1.0),
+            "卡片左侧外不应命中"
+        );
+        assert!(
+            !bubble_hit(
+                &bubble,
+                center_x,
+                layout.top + layout.height + BUBBLE_TAIL + 6.0,
+                1.0
+            ),
+            "尾巴下方外不应命中"
+        );
+    }
+
+    #[test]
+    fn bubble_grows_with_wrapped_lines() {
+        let short = bubble_layout(
+            &Bubble {
+                title: "小王".into(),
+                body: "在吗".into(),
+            },
+            1.0,
+        );
+        let long = bubble_layout(
+            &Bubble {
+                title: "小王".into(),
+                body: "第一行\n第二行\n第三行".into(),
+            },
+            1.0,
+        );
+
+        assert_eq!(long.lines.len(), 3, "三行正文应全部保留");
+        assert!(long.height > short.height, "行数变多时卡片应变高");
+        assert!(
+            long.top >= 0.0,
+            "卡片最高三行，不应长出画布，实际 top={}",
+            long.top
+        );
+        assert!(
+            long.top + long.height + BUBBLE_TAIL < (RING - PET) / 2.0,
+            "尾巴不能戳进宠物本体"
+        );
     }
 
     #[test]

@@ -64,7 +64,7 @@ impl Default for Settings {
 /// 配置目录：`%APPDATA%\{应用英文名}`，其余平台 `~/.{应用英文名}`。
 ///
 /// 目录名取自 i18n 的英文名，改应用名只需要改 `en.rs` 一处；
-/// 首次调用时把旧版「轻传」目录整体搬过来，老用户的记录不丢。
+/// 首次调用时把旧版「Raven」「轻传」目录整体搬过来，老用户的记录不丢。
 pub fn app_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -87,10 +87,12 @@ fn legacy_app_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
 
     if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(&appdata).join("Raven"));
         dirs.push(PathBuf::from(&appdata).join("LightSend"));
         dirs.push(PathBuf::from(appdata).join("轻传"));
     }
 
+    dirs.push(home().join(".Raven"));
     dirs.push(home().join(".LightSend"));
     dirs.push(home().join(".轻传"));
     dirs
@@ -167,6 +169,8 @@ pub fn legacy_download_dirs() -> Vec<PathBuf> {
     let downloads = home().join("Downloads");
 
     vec![
+        downloads.join("Raven"),
+        downloads.join("Raven").join("received"),
         downloads.join("LightSend"),
         downloads.join("LightSend").join("received"),
         downloads.join("轻传"),

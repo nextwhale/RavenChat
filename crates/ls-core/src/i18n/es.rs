@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "Raven",
+    app_name: "RavenChat",
     tray_open_panel: "Abrir panel",
     tray_qr: "Mostrar código QR",
     tray_pet: "Mascota del escritorio",
     tray_pause: "Pausar la recepción",
     tray_autostart: "Iniciar con el sistema",
-    tray_quit: "Salir de Raven",
+    tray_quit: "Salir de RavenChat",
     tab_favorites: "Favoritos",
     tab_others: "Otros",
     empty_favorites: "Aún no hay contactos guardados",
