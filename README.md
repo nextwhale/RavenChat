@@ -2,6 +2,8 @@
 
 P2P file & message transfer for your local network — no server, no account, no cloud relay. Devices on the same LAN discover each other automatically.
 
+**Runs on** Windows · macOS (Apple Silicon) · Linux and HarmonyOS, and chats with phones and tablets through a browser page (scan the QR code, nothing to install). Every client speaks the same protocol, so Windows ↔ macOS ↔ Linux ↔ HarmonyOS ↔ phone browser all interoperate on one LAN.
+
 [English](#english) · [中文](#中文)
 
 ![Chat list](docs/images/chat.png) ![Nearby devices](docs/images/contacts.png)
@@ -17,7 +19,7 @@ P2P file & message transfer for your local network — no server, no account, no
 - **Scan to use** — one click in the tray shows a QR code; scanning it opens a web client on your phone (no app install).
 - **Text, images, files** — plus quoted replies, clickable links and self-destructing messages (30 minutes to 24 hours).
 - **Real encryption** — X25519 key agreement with AES-256-GCM for message payloads; the local chat database is encrypted on disk too.
-- **Desktop pet** — drop a file on the pet to send it, click it to fan out your contacts; four skins included.
+- **Desktop pet** — click the pet and your contacts fan out around it; drag a file onto an avatar to send it straight to that device. Four skins included.
 - **17 UI languages** — follow the system locale, change it in settings, or force it with `--lang=`.
 
 ### Screenshots
@@ -27,6 +29,28 @@ Chat list on the left, contacts (nearby devices) on the right — a green dot me
 ![QR code page](docs/images/qr.png)
 
 The QR code encodes `http://<your LAN IP>:39281/m`; point your phone camera at it to open the mobile page.
+
+### Desktop pet & quick actions
+
+Click the pet once and the reachable contacts fan out in a ring around it. Drag files from Explorer / Finder onto one avatar — the avatar lights up green while you hover — and release to send. If you drop a file anywhere on the pet instead, the ring opens by itself so you can pick the target.
+
+![Contacts fanned out around the pet](docs/images/ring.png)
+
+![A file being dragged onto a contact avatar](docs/images/drop.png)
+
+| Action | What it does |
+| --- | --- |
+| Single click the pet | Expands / collapses the contact ring (with no contacts yet, it opens the panel on the contacts page) |
+| Drag a file over the pet | The ring pops up on its own while you keep holding the file |
+| Drop a file on an avatar | Sends it to that device immediately — images ≤ 3 MB travel as image messages, anything else as a file offer |
+| Click an avatar | Opens that conversation in the panel |
+| Double click the pet | Opens the main panel |
+| Right click the pet | Skin picker (Windows) |
+| Drag the pet | Moves it anywhere on screen; the position is remembered |
+| Click outside the ring | Collapses it |
+| Tray menu | QR code page · pause receiving · show/hide the pet · quit |
+| Pin button in the panel | Keeps the panel open when it loses focus |
+| Unread | Red badge on the pet, a sender + snippet bubble above its head, blinking tray icon — click the bubble to jump to the message |
 
 ### How devices find each other (and the QR code)
 
@@ -154,6 +178,10 @@ MIT
 
 ## 中文
 
+同一局域网里的点对点文件与消息互传 —— 不需要服务器、不需要账号、不经过云端中继。设备会自动互相发现。
+
+**支持的系统与设备端**：Windows · macOS（Apple Silicon）· Linux · HarmonyOS 客户端，以及手机 / 平板上的浏览器网页版（扫码打开，免安装 App）。这几类设备端跑的是同一套协议，同一局域网内 Windows ↔ macOS ↔ Linux ↔ 鸿蒙 ↔ 手机浏览器都能互相聊天、互发文件。
+
 ### 特性
 
 - **零配置发现**：UDP 广播 + 组播 + 网段扫描三路并行，同网段设备自动上线，无需输入 IP。
@@ -161,7 +189,7 @@ MIT
 - **扫码即用**：托盘菜单一键出二维码，手机扫码打开网页版（免安装 App）即可互传。
 - **消息与文件**：文字、图片、文件、引用回复、可点击链接，以及 30 分钟 ~ 24 小时的阅后即焚。
 - **密码学加密**：X25519 密钥协商 + AES-256-GCM 加密消息正文，本地会话库同样加密落盘。
-- **桌宠陪伴**：桌面上的一只小宠物，拖文件上去就发送，单击展开联系人环形菜单；内置 4 种皮肤。
+- **桌宠陪伴**：桌面上一只小宠物，单击展开联系人环形，把文件拖到某个联系人的头像上就发给他；内置 4 种皮肤。
 - **17 种界面语言**：跟随系统自动选择，也可在设置里手改或用 `--lang=` 指定。
 
 ### 界面
@@ -171,6 +199,28 @@ MIT
 ![二维码页](docs/images/qr.png)
 
 二维码内容为 `http://<本机局域网 IP>:39281/m`，手机相机扫一下就能打开手机版页面。
+
+### 桌宠与便捷操作
+
+单击桌宠，能联系到的设备就绕着它排成一圈。把资源管理器 / 访达里的文件拖到某个头像上——悬停时该头像会亮起绿色描边——松手即发送。直接把文件丢在宠物本体上，环形会自动展开，再由你挑一个接收对象。
+
+![单击宠物，联系人环绕展开](docs/images/ring.png)
+
+![拖文件到联系人头像上（悬停高亮）](docs/images/drop.png)
+
+| 操作 | 效果 |
+| --- | --- |
+| 单击宠物 | 展开 / 收起联系人环形（一个联系人都没有时，改为打开面板的联系人页） |
+| 按住文件拖到宠物上 | 环形自动弹出，跟着光标等你选头像 |
+| 在头像上松手 | 立即发给该设备：图片 ≤ 3 MB 按图片消息发，其余按文件 offer 发（对方仍需确认接收） |
+| 单击某个头像 | 打开与该设备的会话并展开面板 |
+| 双击宠物 | 打开主面板 |
+| 右键宠物 | 切换皮肤（Windows） |
+| 拖动宠物 | 挪到屏幕任意位置，位置会记住 |
+| 点环形以外的区域 | 收起环形 |
+| 托盘菜单 | 二维码页 · 暂停接收 · 显示/隐藏桌宠 · 退出 |
+| 面板上的图钉 | 钉住面板，失焦也不收起 |
+| 未读提醒 | 宠物右上角红点 + 头顶气泡（发送人 + 摘要），托盘图标明暗闪烁；点气泡直接跳到那条消息 |
 
 ### 客户端互相发现（含二维码）
 
