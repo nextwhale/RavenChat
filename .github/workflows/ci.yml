@@ -11,11 +11,15 @@ jobs:
     # Linux 实测：GTK4 下编译 + 全部测试（文件对话框、托盘等平台层在 CI 至少保证可编译可测）
     runs-on: ubuntu-latest
     steps:
-      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
-      # 改成整仓拉取，走 refs 而不是 sha
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # 仓库是 SHA-256 对象格式，runner 自带的 git 只支持 SHA-1，走 git 协议的
+      # actions/checkout 会报 "mismatched algorithms: client sha1; server sha256"；
+      # 改成从 API 取 tarball
+      - name: 取源码
+        shell: bash
+        run: |
+          curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar xz --strip-components=1
       - uses: dtolnay/rust-toolchain@stable
       - name: 安装 GTK4 开发库
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
@@ -33,11 +37,15 @@ jobs:
     # Mac 适配验证：本机是 Windows，macOS 编译只能在 CI 上过
     runs-on: macos-latest
     steps:
-      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
-      # 改成整仓拉取，走 refs 而不是 sha
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # 仓库是 SHA-256 对象格式，runner 自带的 git 只支持 SHA-1，走 git 协议的
+      # actions/checkout 会报 "mismatched algorithms: client sha1; server sha256"；
+      # 改成从 API 取 tarball
+      - name: 取源码
+        shell: bash
+        run: |
+          curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar xz --strip-components=1
       - uses: dtolnay/rust-toolchain@stable
       - name: 测试
         run: cargo test --workspace
@@ -52,11 +60,15 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
-      # 改成整仓拉取，走 refs 而不是 sha
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # 仓库是 SHA-256 对象格式，runner 自带的 git 只支持 SHA-1，走 git 协议的
+      # actions/checkout 会报 "mismatched algorithms: client sha1; server sha256"；
+      # 改成从 API 取 tarball
+      - name: 取源码
+        shell: bash
+        run: |
+          curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar xz --strip-components=1
       - uses: dtolnay/rust-toolchain@stable
       - name: 测试
         run: cargo test --workspace

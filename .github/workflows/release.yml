@@ -24,11 +24,15 @@ jobs:
             asset: local-sender-nsh.exe
     runs-on: ${{ matrix.os }}
     steps:
-      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
-      # 改成整仓拉取，走 refs 而不是 sha
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # 仓库是 SHA-256 对象格式，runner 自带的 git 只支持 SHA-1，走 git 协议的
+      # actions/checkout 会报 "mismatched algorithms: client sha1; server sha256"；
+      # 改成从 API 取 tarball
+      - name: 取源码
+        shell: bash
+        run: |
+          curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar xz --strip-components=1
       - uses: dtolnay/rust-toolchain@stable
       - name: 安装 GTK4 开发库（仅 Linux）
         if: runner.os == 'Linux'
