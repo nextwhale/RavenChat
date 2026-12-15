@@ -28,9 +28,11 @@ jobs:
       # actions/checkout 会报 "mismatched algorithms: client sha1; server sha256"；
       # 改成从 API 取 tarball
       - name: 取源码
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
             tar xz --strip-components=1
       - uses: dtolnay/rust-toolchain@stable
