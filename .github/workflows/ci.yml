@@ -11,7 +11,11 @@ jobs:
     # Linux 实测：GTK4 下编译 + 全部测试（文件对话框、托盘等平台层在 CI 至少保证可编译可测）
     runs-on: ubuntu-latest
     steps:
+      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
+      # 改成整仓拉取，走 refs 而不是 sha
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: 安装 GTK4 开发库
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
@@ -29,7 +33,11 @@ jobs:
     # Mac 适配验证：本机是 Windows，macOS 编译只能在 CI 上过
     runs-on: macos-latest
     steps:
+      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
+      # 改成整仓拉取，走 refs 而不是 sha
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: 测试
         run: cargo test --workspace
@@ -44,7 +52,11 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
+      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
+      # 改成整仓拉取，走 refs 而不是 sha
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: 测试
         run: cargo test --workspace

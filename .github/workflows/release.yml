@@ -24,7 +24,11 @@ jobs:
             asset: local-sender-nsh.exe
     runs-on: ${{ matrix.os }}
     steps:
+      # 该仓库拒绝按 commit sha 单点拉取（checkout 默认 fetch-depth: 1 会这么干），
+      # 改成整仓拉取，走 refs 而不是 sha
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: 安装 GTK4 开发库（仅 Linux）
         if: runner.os == 'Linux'
