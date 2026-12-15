@@ -1,0 +1,31 @@
+name: diag
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 探针
+        run: |
+          out="$GITHUB_WORKSPACE/diag.md"
+          echo "## 诊断" > "$out"
+          echo '```' >> "$out"
+          echo "sha=$GITHUB_SHA ref=$GITHUB_REF repo=$GITHUB_REPOSITORY" >> "$out"
+          git --version >> "$out" 2>&1
+          echo '-- ls-remote --' >> "$out"
+          git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" >> "$out" 2>&1
+          echo "-- ls-remote exit=$?" >> "$out"
+          mkdir -p probe && cd probe
+          git init -q . && git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          echo '-- fetch by sha (匿名) --' >> "$out"
+          git fetch --depth=1 origin "$GITHUB_SHA" >> "$out" 2>&1
+          echo "fetch exit=$?" >> "$out"
+          echo '```' >> "$out"
+          cat "$out" >> "$GITHUB_STEP_SUMMARY"
