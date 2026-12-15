@@ -1,8 +1,16 @@
 {
   "name": "渡鸦",
-  "id": "com.qingchuan.local-sender",
+  "id": "com.qingchuan.localsender",
   "version": "1.0.0",
   "build": 1,
   "rust": ".",
-  "root": "App"
+  "root": "App",
+  "dependencies": {
+    "nsh-platform-harmonyos": "0.8"
+  },
+  "harmonyos": {
+    "permissions": [
+      "INTERNET"
+    ]
+  }
 }

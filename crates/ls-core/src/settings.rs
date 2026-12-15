@@ -70,9 +70,13 @@ pub fn app_dir() -> PathBuf {
 
     DIR.get_or_init(|| {
         let name = crate::i18n::english_name();
-        let dir = match std::env::var_os("APPDATA") {
-            Some(appdata) => PathBuf::from(appdata).join(name),
-            None => home().join(format!(".{name}")),
+        // 鸿蒙沙箱里没有 APPDATA/HOME，入口用 NSH 的 data_dir 覆盖到这里
+        let dir = match std::env::var_os("RAVEN_DATA_DIR") {
+            Some(dir) => PathBuf::from(dir),
+            None => match std::env::var_os("APPDATA") {
+                Some(appdata) => PathBuf::from(appdata).join(name),
+                None => home().join(format!(".{name}")),
+            },
         };
 
         migrate_legacy_dirs(&dir);
@@ -157,7 +161,12 @@ fn home() -> PathBuf {
 
 pub fn default_download_dir() -> PathBuf {
     // 收件目录两平台统一：下载目录/<应用英文名>/received，
-    // 英文名取自 i18n（应用改名后目录跟着变）
+    // 英文名取自 i18n（应用改名后目录跟着变）；
+    // 鸿蒙沙箱没有下载目录，收件目录放在应用数据目录下
+    if std::env::var_os("RAVEN_DATA_DIR").is_some() {
+        return app_dir().join("received");
+    }
+
     home()
         .join("Downloads")
         .join(crate::i18n::english_name())

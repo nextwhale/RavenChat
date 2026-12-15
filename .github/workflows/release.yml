@@ -1,0 +1,53 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: local-sender-nsh
+            asset: local-sender-nsh-linux
+          - os: macos-latest
+            artifact: local-sender-nsh
+            asset: local-sender-nsh-macos
+          - os: windows-latest
+            artifact: local-sender-nsh.exe
+            asset: local-sender-nsh.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 安装 GTK4 开发库（仅 Linux）
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - name: 发布构建
+        run: cargo build --release -p ls-app
+      # 三端可执行文件同名，统一改成带平台后缀的发布名
+      - name: 重命名产物
+        if: runner.os != 'Windows'
+        run: cp target/release/${{ matrix.artifact }} ${{ matrix.asset }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*/*
+          fail_on_unmatched_files: true

@@ -43,6 +43,8 @@ fn native(registry: &mut Registry) {
 /// 平板根组件：面板内容居中，有待确认文件时上方内嵌接收提示。
 #[component]
 pub fn App() -> impl IntoElement {
+    init_data_dir();
+
     let s = state::init_state();
     start_pumps(&s);
 
@@ -76,5 +78,22 @@ fn start_pumps(s: &Rc<State>) {
         peers.refresh_inbox();
         peers.refresh_offers();
         peers.sync_send_results();
+    });
+}
+
+/// 鸿蒙沙箱里没有 `APPDATA`/`HOME`，`ls-core` 默认会把数据写进当前目录。
+/// 启动时把 NSH 给应用的数据目录（`<filesDir>/nsh/<app id>`）递给它。
+fn init_data_dir() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+
+    ONCE.call_once(|| {
+        let Some(dir) = nsh_core::element::data_dir() else {
+            return;
+        };
+
+        let _ = std::fs::create_dir_all(&dir);
+
+        // SAFETY: 只在启动时写一次，之后只有读
+        unsafe { std::env::set_var("RAVEN_DATA_DIR", &dir) };
     });
 }

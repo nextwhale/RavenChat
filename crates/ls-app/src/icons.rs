@@ -109,8 +109,7 @@ impl Icon {
             | Icon::Phone
             | Icon::Pad
             | Icon::SendFile
-            | Icon::Retry
-            | Icon::Pin => None,
+            | Icon::Retry => None,
         }
     }
 }
