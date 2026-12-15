@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "रेवन",
+    app_name: "RavenChat",
     tray_open_panel: "पैनल खोलें",
     tray_qr: "QR कोड दिखाएँ",
     tray_pet: "डेस्कटॉप पालतू",
     tray_pause: "प्राप्ति रोकें",
     tray_autostart: "सिस्टम के साथ शुरू करें",
-    tray_quit: "रेवन बंद करें",
+    tray_quit: "RavenChat बंद करें",
     tab_favorites: "पसंदीदा",
     tab_others: "अन्य",
     empty_favorites: "अभी कोई सहेजा गया संपर्क नहीं",

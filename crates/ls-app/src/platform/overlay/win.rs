@@ -625,7 +625,7 @@ fn end_drag(hwnd: isize) {
             state.pos,
             if state.scale > 0.0 { state.scale } else { 1.0 },
             state.scene.ring.clone(),
-            state.scene.bubble.is_some(),
+            state.scene.bubble.clone(),
         )
     };
 
@@ -669,11 +669,13 @@ fn end_drag(hwnd: isize) {
         }
     }
 
-    if bubble && paint::bubble_hit(local_x, local_y) {
-        log::info!("宠物：点气泡");
-        push(Event::BubbleClick);
+    if let Some(bubble) = &bubble {
+        if paint::bubble_hit(bubble, local_x, local_y, scale) {
+            log::info!("宠物：点气泡");
+            push(Event::BubbleClick);
 
-        return;
+            return;
+        }
     }
 
     push(Event::Click);

@@ -528,7 +528,7 @@ fn end_drag() {
             state.pos,
             state.scale.max(1.0),
             state.scene.ring.clone(),
-            state.scene.bubble.is_some(),
+            state.scene.bubble.clone(),
         )
     };
 
@@ -579,9 +579,11 @@ fn end_drag() {
             return;
         }
     }
-    if bubble && paint::bubble_hit(local_x, local_y) {
-        shared().events.push_back(Event::BubbleClick);
-        return;
+    if let Some(bubble) = &bubble {
+        if paint::bubble_hit(bubble, local_x, local_y, 1.0) {
+            shared().events.push_back(Event::BubbleClick);
+            return;
+        }
     }
 
     let _ = scale;

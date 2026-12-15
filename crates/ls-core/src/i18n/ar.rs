@@ -1,13 +1,13 @@
 use super::Tr;
 
 pub const TR: Tr = Tr {
-    app_name: "رافن",
+    app_name: "RavenChat",
     tray_open_panel: "فتح اللوحة",
     tray_qr: "إظهار رمز QR",
     tray_pet: "الحيوان المكتبي",
     tray_pause: "إيقاف الاستقبال مؤقتًا",
     tray_autostart: "التشغيل مع النظام",
-    tray_quit: "الخروج من رافن",
+    tray_quit: "الخروج من RavenChat",
     tab_favorites: "المفضلة",
     tab_others: "أخرى",
     empty_favorites: "لا توجد جهات اتصال محفوظة بعد",

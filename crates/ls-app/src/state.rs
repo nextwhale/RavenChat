@@ -295,8 +295,8 @@ impl State {
             }
         }
 
-        // 收件目录标准化：~/Downloads/Raven/received（两平台一致）。
-        // 旧版默认是 下载目录/轻传 或 下载目录/LightSend（无 received 子目录），
+        // 收件目录标准化：~/Downloads/RavenChat/received（两平台一致）。
+        // 旧版默认是 下载目录/轻传、下载目录/LightSend 或 下载目录/Raven（无 received 子目录），
         // 设置迁到新目录，旧目录里的散文件也搬过去；用户自定义过的目录不动
         let std_dir = ls_core::settings::default_download_dir();
         let legacy_dirs = ls_core::settings::legacy_download_dirs();
