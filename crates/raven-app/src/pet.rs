@@ -1,7 +1,5 @@
 //! 宠物动作：形象、情绪与逐帧姿态计算（纯函数，方便单测）。
 
-use std::f32::consts::TAU;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skin {
     Raven,
@@ -55,12 +53,12 @@ pub struct Pose {
     pub ear: f32,
     /// 尾巴摆动，±0.2 rad
     pub tail: f32,
-    /// 桨轮角度，0..2π
-    pub wheel: f32,
     /// 旗面摆角，±0.12
     pub flag: f32,
     /// 气泡 / 云团进度，0..1
     pub puff: f32,
+    /// 水平游动位移，-1..1（鲸鱼来回游，其余形象只做轻微漂移）
+    pub swim: f32,
 }
 
 /// 按形象、情绪与时间算出这一帧的姿态。
@@ -82,17 +80,16 @@ pub fn pose(skin: Skin, mood: Mood, t: f32) -> Pose {
 
     let tilt = (t * 1.1).sin() * 0.02;
 
-    let wheel_speed = if mood == Mood::Receive { 14.0 } else { 6.0 };
-
     Pose {
         bob,
         tilt,
         blink: blink(t),
         ear: (t * 3.1).sin() * 0.16 * swing,
         tail: (t * 2.2).sin() * 0.20 * swing,
-        wheel: (t * wheel_speed) % TAU,
         flag: (t * 5.0).sin() * 0.12,
         puff: (t * 0.6) % 1.0,
+        // 一个来回约 14 秒：足够慢，桌面上像水族箱而不是电风扇
+        swim: (t * 0.45).sin(),
     }
 }
 
@@ -121,8 +118,8 @@ mod tests {
         let second = pose(Skin::Whale, Mood::Idle, 1.234);
         assert_eq!(first.bob, second.bob);
         assert!(first.bob.abs() <= 6.0);
-        assert!((0.0..TAU).contains(&first.wheel));
         assert!((0.0..=1.0).contains(&first.blink));
+        assert!(first.swim.abs() <= 1.0);
     }
 
     #[test]

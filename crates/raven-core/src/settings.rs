@@ -209,10 +209,13 @@ pub fn is_image_ext(name: &str) -> bool {
 }
 
 /// 该路径是不是图片文件
+///
+/// 名字统一按 UTF-8（无法解码的字节用替换符顶上）判扩展名：
+/// Windows 上来路不明的文件名不一定能 `to_str()`，否则图片会被当成普通文件发。
 pub fn is_image_path(path: &Path) -> bool {
     path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(is_image_ext)
+        .map(|name| is_image_ext(name.to_string_lossy().as_ref()))
+        .unwrap_or(false)
 }
 
 /// 进程内只生成一次：`Settings::default()` 被多处调用时保持同一个身份

@@ -12,6 +12,8 @@ pub mod id;
 pub mod it;
 pub mod ja;
 pub mod ko;
+pub mod ms;
+pub mod pl;
 pub mod pt;
 pub mod ru;
 pub mod th;
@@ -72,6 +74,8 @@ pub fn pool(lang: Lang) -> &'static Pool {
         Lang::Ar => pool!(ar),
         Lang::Hi => pool!(hi),
         Lang::Th => pool!(th),
+        Lang::Ms => pool!(ms),
+        Lang::Pl => pool!(pl),
     }
 }
 

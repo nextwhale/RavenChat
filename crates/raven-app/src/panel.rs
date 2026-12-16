@@ -28,6 +28,7 @@ pub fn offer_content() -> impl IntoElement {
     let s = state::state();
     let list_state = s.clone();
     let dark = s.dark.get();
+    let t = tr(s.lang.get());
 
     view()
         .w(px(OFFER_WIDTH))
@@ -41,7 +42,7 @@ pub fn offer_content() -> impl IntoElement {
         .bg(move || theme::panel_bg(dark))
         .window_drag(true)
         .child(
-            text("文件接收")
+            text(t.file_offer_title)
                 .text_size(px(theme::FS_SMALL + 1.0))
                 .text_color(move || theme::text_color(dark)),
         )
@@ -366,16 +367,22 @@ fn people(s: Rc<State>, t: &'static Tr, dark: bool) -> AnyElement {
 }
 
 /// 「刚刚 / N 分钟前 / N 小时前」
-pub(crate) fn ago(at: std::time::Instant) -> String {
+pub(crate) fn ago(at: std::time::Instant, lang: Lang) -> String {
+    let t = tr(lang);
+
     match at.elapsed().as_secs() {
-        0..=59 => "刚刚".to_owned(),
-        60..=3599 => format!("{} 分钟前", at.elapsed().as_secs() / 60),
-        secs => format!("{} 小时前", secs / 3600),
+        0..=59 => t.time_just_now.to_owned(),
+        60..=3599 => t
+            .time_minutes_ago
+            .replace("{}", &(at.elapsed().as_secs() / 60).to_string()),
+        secs => t
+            .time_hours_ago
+            .replace("{}", &(secs / 3600).to_string()),
     }
 }
 
 /// 和某个联系人的会话页：发文字、发文件、收藏
-fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
+fn chat(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
     let peer = s.active_peer();
     let name = peer
         .as_ref()
@@ -400,6 +407,7 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
     let reply_state = s.clone();
     let notice_state = s.clone();
     let list_state = s.clone();
+    let drop_state = s.clone();
     let scroll_ref = nsh_core::element::element_ref();
     s.register_chat_scroll(scroll_ref.clone());
 
@@ -420,7 +428,7 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                         .gap(px(3.0))
                         .child(icons::icon(Icon::Back, 14.0, theme::muted()))
                         .child(
-                            text("返回")
+                            text(t.action_back)
                                 .text_size(px(theme::FS_SMALL))
                                 .text_color(|| theme::muted()),
                         )
@@ -538,7 +546,7 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                             .max_h(px(59.0))
                             .multiline(true)
                             .submit_behavior(SubmitBehavior::Submit)
-                            .placeholder("输入消息，Enter 发送")
+                            .placeholder(t.chat_placeholder)
                             .px(px(8.0))
                             .py(px(3.0))
                             .text_size(px(theme::FS_SMALL + 1.0))
@@ -549,7 +557,7 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                             // 图片粘贴进待发区（文字仍按默认行为插入输入框）
                             .on_paste(move |event: &nsh_core::PasteEvent| {
                                 if !event.too_large.is_empty() {
-                                    paste.set_notice("图片超过 3MB，发送失败");
+                                    paste.set_notice(t.notice_image_too_big);
                                 }
 
                                 paste.add_pasted_images(
@@ -666,13 +674,17 @@ fn chat(s: Rc<State>, _t: &'static Tr, dark: bool) -> impl IntoElement {
                         .on_press(move || send_state.send_draft())
                         .child(icons::icon(Icon::Send, 14.0, theme::white()))
                         .child(
-                            text("发送")
+                            text(t.action_send)
                                 .text_size(px(theme::FS_SMALL))
                                 .text_color(|| theme::white()),
                         ),
                 ),
             ),
         )
+        // 文件拖进会话窗口松手，立即发给当前联系人
+        .on_file_drop(move |event: &FileDropEvent| {
+            drop_state.drop_files_on_chat(event.uris.clone());
+        })
 }
 
 /// 输入区上方的一次性提示条（图片超限等），几秒后自动消失
@@ -716,6 +728,7 @@ fn reply_bar(s: &Rc<State>, dark: bool) -> AnyElement {
         };
 
         let close = state.clone();
+        let t = tr(state.lang.get());
 
         view()
             .flex_row()
@@ -730,7 +743,7 @@ fn reply_bar(s: &Rc<State>, dark: bool) -> AnyElement {
             .border(px(1.0))
             .border_color(move || theme::line(dark))
             .child(
-                text(format!("回复：{}", one_line(&reply.text)))
+                text(t.reply_prefix.replace("{}", &one_line(&reply.text)))
                     .flex_1()
                     .truncate()
                     .text_size(px(theme::FS_SMALL - 1.0))
@@ -764,7 +777,7 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
             .w_full()
             .py(px(theme::PAD))
             .child(
-                text("还没有消息，发一条试试")
+                text(tr(s.lang.get()).empty_chat)
                     .text_size(px(theme::FS_SMALL))
                     .text_color(|| theme::muted()),
             )
@@ -794,11 +807,44 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
         if show_time {
             column = column.child(
                 view().w_full().items_center().child(
-                    text(ago(line.at))
+                    text(ago(line.at, s.lang.get()))
                         .text_size(px(theme::FS_SMALL - 2.0))
                         .text_color(|| theme::muted()),
                 ),
             );
+        }
+
+        // 撤回后的消息：气泡整行换成灰色提示；文本消息还能点「重新编辑」回填
+        if line.recalled {
+            let editable =
+                line.outgoing && line.file.is_none() && line.img.is_none() && !line.text.is_empty();
+            column = column.child(recalled_row(
+                s,
+                line.id,
+                line.outgoing,
+                editable,
+                &peer_name,
+            ));
+            continue;
+        }
+
+        // 对方明确拒收的文件：不显示正常消息，换成一行灰色系统提示
+        if line.status == LineStatus::Rejected {
+            let name = line
+                .file
+                .as_ref()
+                .map(|(name, _)| name.clone())
+                .filter(|name| !name.is_empty())
+                .or_else(|| {
+                    line.img.as_ref().and_then(|path| {
+                        path.file_name().map(|name| name.to_string_lossy().to_string())
+                    })
+                })
+                .unwrap_or_else(|| line.text.clone());
+
+            let hint = tr(s.lang.get()).file_rejected.replace("{}", &name);
+            column = column.child(system_row(hint));
+            continue;
         }
 
         let body = line.text.clone();
@@ -808,8 +854,8 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
         let img_path = line.img.clone();
         let line_id = line.id;
 
-        // 图片消息：等比缩略图（低像素/高像素两档显示大小），点开内置预览；
-        // 文件消息：附件图标 + 文件名（单行省略）；
+        // 图片消息：等比缩略图（低像素/高像素两档显示大小），双击开内置预览；
+        // 文件消息：附件图标 + 文件名（单行省略），双击用系统默认程序打开；
         // 文字消息：给定确定宽度，长消息才会折行而不是横向溢出
         let (inner, content_width): (AnyElement, f32) = if let Some(path) = img_path {
             let name = path
@@ -819,8 +865,6 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
 
             match s.thumb_of(&path) {
                 Some(thumb) => {
-                    let click_state = s.clone();
-                    let open_path = path.clone();
                     let (w, h) = image_display_size(thumb.width, thumb.height);
                     let src = ImageSrc::rgba(thumb.side_w, thumb.side_h, thumb.rgba.clone());
 
@@ -829,7 +873,6 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
                             .rounded(px(6.0))
                             .border(px(1.0))
                             .border_color(move || theme::line(dark))
-                            .on_press(move || click_state.open_image_view(&open_path))
                             .child(image(src).w(px(w)).h(px(h)))
                             .into_element(),
                         w + 20.0,
@@ -940,7 +983,7 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
             .clone()
             .or_else(|| line.file.as_ref().map(|(_, path)| path.clone()));
 
-        let bubble = view()
+        let mut bubble = view()
             .max_w(px(BUBBLE_MAX))
             .px(px(10.0))
             .py(px(7.0))
@@ -960,25 +1003,80 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
                     theme::line(dark)
                 }
             })
-            .child(inner)
+            .child(inner);
+
+        // 双击打开：图片消息开内置预览，文件消息用系统默认程序打开
+        if let Some(target) = file_target.clone() {
+            let open_state = s.clone();
+            let open_target = target.clone();
+            let is_image = line.img.is_some();
+
+            bubble = bubble.on_press(move |event: &PressEvent| {
+                if event.clicks == 2 {
+                    if is_image {
+                        open_state.open_image_view(&open_target);
+                    } else {
+                        open_state.open_line_file(&open_target);
+                    }
+                }
+            });
+        }
+
+        let bubble = bubble
             .on_context_menu(move |event: &nsh_core::ContextMenuEvent| {
                 let copy_state = menu_state.clone();
                 let copy_text = menu_line.text.clone();
                 let reply_state = menu_state.clone();
                 let reply_line = menu_line.clone();
+                let t = tr(menu_state.lang.get());
 
                 let mut items = Vec::new();
 
                 // 第一组：复制（有文字才有）/ 回复
                 if !menu_line.text.is_empty() {
                     items.push(
-                        MenuItem::new("复制").on_select(move || copy_state.copy_text(&copy_text)),
+                        MenuItem::new(t.action_copy).on_select(move || copy_state.copy_text(&copy_text)),
                     );
                 }
 
                 items.push(
-                    MenuItem::new("回复").on_select(move || reply_state.set_reply(&reply_line)),
+                    MenuItem::new(t.action_reply).on_select(move || reply_state.set_reply(&reply_line)),
                 );
+
+                // 删除：仅从本机记录删掉，删前弹系统确认框
+                let delete_state = menu_state.clone();
+                let delete_id = menu_line.id;
+                items.push(MenuItem::new(t.action_delete).on_select(move || {
+                    let answer = nsh_base::alert_dialog()
+                        .title(t.delete_title)
+                        .description(t.delete_description)
+                        .cancel("cancel", t.action_cancel)
+                        .destructive("delete", t.action_delete)
+                        .show();
+                    let state = delete_state.clone();
+
+                    nsh_core::element::spawn(async move {
+                        if answer
+                            .await
+                            .is_ok_and(|answer| answer.action.as_deref() == Some("delete"))
+                        {
+                            state.delete_line(delete_id);
+                        }
+                    });
+                }));
+
+                // 撤回：自己发的、还没撤回、且发出未超过 3 分钟才有这项
+                if menu_line.outgoing
+                    && !menu_line.recalled
+                    && menu_line.at.elapsed() <= crate::state::RECALL_WINDOW
+                {
+                    let recall_state = menu_state.clone();
+                    let recall_id = menu_line.id;
+                    items.push(
+                        MenuItem::new(t.action_recall)
+                            .on_select(move || recall_state.recall_line(recall_id)),
+                    );
+                }
 
                 // 第二组：文件操作（有落盘路径才出现）
                 if let Some(path) = &file_target {
@@ -989,9 +1087,9 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
 
                     items.push(MenuItem::separator());
                     items.push(
-                        MenuItem::new("打开").on_select(move || open_state.open_line_file(&open_path)),
+                        MenuItem::new(t.action_open).on_select(move || open_state.open_line_file(&open_path)),
                     );
-                    items.push(MenuItem::new(reveal_label()).on_select(move || {
+                    items.push(MenuItem::new(reveal_label(menu_state.lang.get())).on_select(move || {
                         reveal_state.reveal_line_file(&reveal_path)
                     }));
                 }
@@ -1014,6 +1112,8 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
                     .on_press(move || retry_state.retry_line(line_id))
                     .child(icons::icon(Icon::Retry, 14.0, theme::danger()))
                     .into_element(),
+                // 拒收的行已经在上面换成系统提示，不会再走到这里
+                LineStatus::Rejected => view().into_element(),
             })
         } else {
             None
@@ -1063,17 +1163,89 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
     column.into_element()
 }
 
+/// 居中一行灰色系统提示（撤回、拒收这类非消息内容）
+fn system_row(hint: String) -> AnyElement {
+    view()
+        .w_full()
+        .flex_row()
+        .justify_center()
+        .items_center()
+        .child(
+            text(hint)
+                .text_size(px(theme::FS_SMALL - 1.0))
+                .text_color(|| theme::muted()),
+        )
+        .into_element()
+}
+
+/// 撤回后的占位行：居中一行灰色提示；
+/// 自己发的文本消息额外带一个「重新编辑」文字按钮，点它把内容回填到输入框
+fn recalled_row(
+    s: &Rc<State>,
+    line_id: u64,
+    outgoing: bool,
+    editable: bool,
+    peer_name: &str,
+) -> AnyElement {
+    let t = tr(s.lang.get());
+    let hint = if outgoing {
+        t.recalled_self.to_owned()
+    } else {
+        let name = if peer_name.trim().is_empty() {
+            t.fallback_peer
+        } else {
+            peer_name
+        };
+
+        t.recalled_peer.replace("{}", name)
+    };
+
+    let mut row = view()
+        .w_full()
+        .flex_row()
+        .justify_center()
+        .items_center()
+        .gap(px(2.0))
+        .child(
+            text(hint)
+                .text_size(px(theme::FS_SMALL - 1.0))
+                .text_color(move || theme::muted()),
+        );
+
+    if editable {
+        let reedit_state = s.clone();
+
+        row = row
+            .child(
+                text(t.recalled_reedit_hint)
+                    .text_size(px(theme::FS_SMALL - 1.0))
+                    .text_color(move || theme::muted()),
+            )
+            .child(
+                text(t.recalled_reedit)
+                    .underline()
+                    .text_size(px(theme::FS_SMALL - 1.0))
+                    .text_color(move || theme::brand())
+                    .on_press(move || reedit_state.reedit_line(line_id)),
+            );
+    }
+
+    row.into_element()
+}
+
 /// 引用缩略文字压成一行
 fn one_line(text: &str) -> String {
     text.lines().collect::<Vec<_>>().join(" ")
 }
 
 /// 「在文件夹中显示」在各平台的说法
-fn reveal_label() -> &'static str {
+fn reveal_label(lang: Lang) -> &'static str {
+    let t = tr(lang);
+
     if cfg!(target_os = "macos") {
-        "在 Finder 中查看"
+        t.reveal_finder
     } else {
-        "在文件夹中查看"
+        t.reveal_folder
     }
 }
 
@@ -1353,6 +1525,7 @@ mod tests {
 
 fn qr(dark: bool) -> impl IntoElement {
     let url = crate::qr::pair_url();
+    let t = tr(state::state().lang.get());
 
     let card: AnyElement = match crate::qr::image_source(&url, crate::qr::SIZE) {
         Some(source) => view()
@@ -1371,7 +1544,7 @@ fn qr(dark: bool) -> impl IntoElement {
             .border(px(1.0))
             .border_color(move || theme::line(dark))
             .child(
-                text("二维码生成失败")
+                text(t.qr_failed)
                     .text_size(px(theme::FS_SMALL))
                     .text_color(|| theme::muted()),
             )
@@ -1424,14 +1597,14 @@ fn profile(s: Rc<State>, dark: bool) -> impl IntoElement {
                         .gap(px(3.0))
                         .child(icons::icon(Icon::Back, 14.0, theme::muted()))
                         .child(
-                            text("返回")
+                            text(t.action_back)
                                 .text_size(px(theme::FS_SMALL))
                                 .text_color(|| theme::muted()),
                         )
                         .on_press(move || back.page.set(Page::People)),
                 )
                 .child(
-                    text("我的名片")
+                    text(t.profile_title)
                         .flex_1()
                         .text_size(px(theme::FS_SMALL + 1.0))
                         .text_color(move || theme::text_color(dark)),
@@ -1455,7 +1628,7 @@ fn profile(s: Rc<State>, dark: bool) -> impl IntoElement {
                             )
                         }),
                     )
-                    .child(widgets::section("在线状态"))
+                    .child(widgets::section(t.profile_status))
                     .child(
                         view()
                             .flex_row()
@@ -1508,7 +1681,7 @@ fn profile(s: Rc<State>, dark: bool) -> impl IntoElement {
                             .text_size(px(theme::FS_SMALL))
                             .text_color(|| theme::muted()),
                     )
-                    .child(widgets::section("头像"))
+                    .child(widgets::section(t.profile_avatar))
                     .child(dynamic(move || {
                         // 选中格要跟着 avatar 信号走：点击后立即换边框高亮
                         let avatar_now = s.avatar.get();
@@ -1528,7 +1701,7 @@ fn profile(s: Rc<State>, dark: bool) -> impl IntoElement {
 
                         picker
                     }))
-                    .child(widgets::section("本机地址"))
+                    .child(widgets::section(t.profile_address))
                     .child(info_row("IPv4", ipv4, dark))
                     .child(info_row("IPv6", ipv6, dark)),
             ),
@@ -1631,7 +1804,7 @@ fn setup(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
     column = column
         .child(widgets::section(t.setup_language_debug))
         .child(lang_trigger(s.clone()))
-        .child(widgets::section("连接网段"))
+        .child(widgets::section(t.subnets_title))
         .child(subnets_trigger(s.clone()));
 
     scroll().flex_1().child(column)
@@ -1671,6 +1844,7 @@ fn lang_trigger(s: Rc<State>) -> impl IntoElement {
 fn subnets_trigger(s: Rc<State>) -> impl IntoElement {
     let dark = s.dark.get();
     let extra = s.selected_subnets().len();
+    let t = tr(s.lang.get());
 
     view()
         .flex_row()
@@ -1690,9 +1864,9 @@ fn subnets_trigger(s: Rc<State>) -> impl IntoElement {
         })
         .child(
             text(if extra > 0 {
-                format!("本机 + {extra} 个网段")
+                t.subnets_all.replace("{}", &extra.to_string())
             } else {
-                "仅本机网段".to_owned()
+                t.subnets_local_only.to_owned()
             })
             .flex_1()
             .text_size(px(theme::FS_SMALL))
@@ -1709,6 +1883,7 @@ fn subnets_trigger(s: Rc<State>) -> impl IntoElement {
 fn lang_page(s: Rc<State>, dark: bool) -> impl IntoElement {
     let current = s.lang.get();
     let back = s.clone();
+    let t = tr(s.lang.get());
 
     let mut list = view().flex_col().gap(px(2.0)).w_full();
 
@@ -1773,14 +1948,14 @@ fn lang_page(s: Rc<State>, dark: bool) -> impl IntoElement {
                         .gap(px(3.0))
                         .child(icons::icon(Icon::Back, 14.0, theme::muted()))
                         .child(
-                            text("返回")
+                            text(t.action_back)
                                 .text_size(px(theme::FS_SMALL))
                                 .text_color(|| theme::muted()),
                         )
                         .on_press(move || back.page.set(Page::Setup)),
                 )
                 .child(
-                    text("语言")
+                    text(t.setup_language_debug)
                         .flex_1()
                         .text_size(px(theme::FS_SMALL + 1.0))
                         .text_color(move || theme::text_color(dark)),
@@ -1801,21 +1976,22 @@ fn ttl_page(s: Rc<State>, dark: bool) -> impl IntoElement {
     let peer_id = s.active.get_untracked().unwrap_or_default();
     let current = s.ttl_minutes(&peer_id);
     let back = s.clone();
+    let t = tr(s.lang.get());
 
-    /// 关闭 + 各档时效（分钟）
-    const OPTIONS: [(u64, &str); 7] = [
-        (0, "关闭"),
-        (30, "30 分钟"),
-        (60, "1 小时"),
-        (180, "3 小时"),
-        (360, "6 小时"),
-        (720, "12 小时"),
-        (1440, "24 小时"),
+    // 关闭 + 各档时效（分钟）
+    let options: [(u64, String); 7] = [
+        (0, t.ttl_off.to_owned()),
+        (30, t.unit_minutes.replace("{}", "30")),
+        (60, t.unit_hours.replace("{}", "1")),
+        (180, t.unit_hours.replace("{}", "3")),
+        (360, t.unit_hours.replace("{}", "6")),
+        (720, t.unit_hours.replace("{}", "12")),
+        (1440, t.unit_hours.replace("{}", "24")),
     ];
 
     let mut list = view().flex_col().gap(px(2.0)).w_full();
 
-    for (minutes, label) in OPTIONS {
+    for (minutes, label) in options {
         let pick = s.clone();
         let peer = peer_id.clone();
         let active = minutes == current;
@@ -1877,14 +2053,14 @@ fn ttl_page(s: Rc<State>, dark: bool) -> impl IntoElement {
                         .gap(px(3.0))
                         .child(icons::icon(Icon::Back, 14.0, theme::muted()))
                         .child(
-                            text("返回")
+                            text(t.action_back)
                                 .text_size(px(theme::FS_SMALL))
                                 .text_color(|| theme::muted()),
                         )
                         .on_press(move || back.page.set(Page::Chat)),
                 )
                 .child(
-                    text("消息时效")
+                    text(t.ttl_title)
                         .flex_1()
                         .text_size(px(theme::FS_SMALL + 1.0))
                         .text_color(move || theme::text_color(dark)),
@@ -1900,9 +2076,9 @@ fn ttl_page(s: Rc<State>, dark: bool) -> impl IntoElement {
         )
         .child(
             text(if current > 0 {
-                "开启后，看过这条会话里的消息，到点即自动删除"
+                t.ttl_hint_on
             } else {
-                "关闭状态：消息一直保存在本机"
+                t.ttl_hint_off
             })
             .text_size(px(theme::FS_SMALL - 1.0))
             .text_color(|| theme::muted()),
@@ -1917,6 +2093,7 @@ fn subnets_page(s: Rc<State>, dark: bool) -> impl IntoElement {
     let own = s.own_subnets();
     let candidates = s.subnet_candidates.get_untracked();
     let selected: std::collections::HashSet<String> = s.selected_subnets().into_iter().collect();
+    let t = tr(s.lang.get());
 
     let mut list = view().flex_col().gap(px(2.0)).w_full();
 
@@ -2005,14 +2182,14 @@ fn subnets_page(s: Rc<State>, dark: bool) -> impl IntoElement {
                         .gap(px(3.0))
                         .child(icons::icon(Icon::Back, 14.0, theme::muted()))
                         .child(
-                            text("返回")
+                            text(t.action_back)
                                 .text_size(px(theme::FS_SMALL))
                                 .text_color(|| theme::muted()),
                         )
                         .on_press(move || back.page.set(Page::Setup)),
                 )
                 .child(
-                    text("连接网段")
+                    text(t.subnets_title)
                         .flex_1()
                         .text_size(px(theme::FS_SMALL + 1.0))
                         .text_color(move || theme::text_color(dark)),
@@ -2028,11 +2205,11 @@ fn subnets_page(s: Rc<State>, dark: bool) -> impl IntoElement {
         )
         .child(
             text(if probing {
-                "正在探测路由表与常见网段…"
+                t.subnets_probing
             } else if candidates.is_empty() {
-                "没发现其他网段；路由表里有 docker/VPN/跨网段路由会出现在这里"
+                t.subnets_empty
             } else {
-                "勾选后周期性向该网段单播探测，对方无需与本机同网段广播可达"
+                t.subnets_hint
             })
             .text_size(px(theme::FS_SMALL - 1.0))
             .text_color(|| theme::muted()),

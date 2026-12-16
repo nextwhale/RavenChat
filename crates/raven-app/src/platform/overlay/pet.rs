@@ -20,7 +20,6 @@ const BLUSH: Rgba = (0xf0, 0x8f, 0x8f, 141);
 const EAR_PINK: Rgba = (0xf2, 0xa8, 0xa0, 217);
 const NOSE: Rgba = (0x5b, 0x46, 0x36, 0xff);
 const POUCH: Rgba = (59, 130, 246, 242);
-const WHITE_SOFT: Rgba = (255, 255, 255, 230);
 
 /* ---------- 巨鲸 ---------- */
 const WHALE_TOP: Rgba = (0x2b, 0x4a, 0x7d, 0xff);
@@ -29,8 +28,6 @@ const WHALE_DEEP: Rgba = (0x1a, 0x30, 0x59, 0xff);
 const BELLY_TOP: Rgba = (56, 189, 248, 140);
 const BELLY_BOTTOM: Rgba = (34, 211, 238, 26);
 const CYAN: Rgba = (34, 211, 238, 115);
-const BUBBLE: Rgba = (125, 211, 252, 204);
-const BUBBLE_SMALL: Rgba = (165, 243, 252, 166);
 const NIGHT: Rgba = (0x10, 0x1d, 0x33, 0xff);
 const SNOW: Rgba = (0xf8, 0xfb, 0xff, 0xff);
 
@@ -40,15 +37,16 @@ const WOOD_DARK: Rgba = (0xa8, 0x6a, 0x3c, 0xff);
 const WOOD_LINE: Rgba = (138, 90, 52, 140);
 const WOOD_LINE_SOFT: Rgba = (138, 90, 52, 89);
 const WOOD_EDGE: Rgba = (0x6b, 0x45, 0x26, 0xff);
-const WING: Rgba = (244, 231, 211, 235);
+/// 帆布本色与鼓风后的暗面
+const SAIL: Rgba = (0xf6, 0xea, 0xd4, 0xff);
+const SAIL_SHADE: Rgba = (0xd7, 0xc2, 0x9d, 0xff);
+/// 帆布接缝
+const SAIL_LINE: Rgba = (0xb3, 0x9c, 0x79, 0xff);
 const CLOUD_LIGHT: Rgba = (203, 213, 225, 128);
 const CLOUD_DARK: Rgba = (148, 163, 184, 102);
 const MAST: Rgba = (0x8a, 0x5a, 0x34, 0xff);
 const FLAG: Rgba = (0x3b, 0x82, 0xf6, 0xff);
 const STERN: Rgba = (0xb9, 0x7a, 0x4a, 0xff);
-const BROW: Rgba = (107, 69, 38, 204);
-const PADDLE_FILL: Rgba = (138, 90, 52, 89);
-const PADDLE_STICK: Rgba = (0xf4, 0xe7, 0xd3, 0xff);
 
 /* ---------- 渡鸦 ---------- */
 /// 头顶与背部受光的一面
@@ -318,113 +316,136 @@ fn raven(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
 /* ---------- 袋鼠 ---------- */
 
 fn kangaroo(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
-    // 尾巴：绕根部摆动
-    let tail = mul(root, rotate_about(31.0, 66.0, pose.tail));
+    // 尾巴：从胯部长出来一路扫到地面，越往尾尖越细；落地那截就是第三条腿
+    let tail = mul(root, rotate_about(38.0, 60.0, pose.tail * 0.5));
     fill(
         pixmap,
         &curved(
-            (32.0, 70.0),
+            (40.0, 58.0),
             &[
-                [20.0, 76.0, 10.0, 68.0, 8.0, 57.0],
-                [6.0, 48.0, 11.0, 42.0, 17.0, 44.0],
-                [23.0, 46.0, 22.0, 55.0, 29.0, 59.0],
+                [30.0, 64.0, 20.0, 74.0, 12.0, 84.0],
+                [7.0, 89.0, 12.0, 90.5, 16.0, 85.0],
+                [25.0, 76.0, 36.0, 68.0, 42.0, 62.0],
             ],
         ),
-        SAND,
+        SAND_DARK,
         tail,
     );
 
-    // 后脚
-    fill(pixmap, &oval(36.0, 84.0, 13.0, 6.0), SAND_DARK, root);
-    fill(pixmap, &oval(59.0, 84.0, 13.0, 6.0), SAND_DARK, root);
+    // 远侧后腿：大腿藏在内侧，脚掌落在尾巴后面
+    fill(pixmap, &oval(42.0, 68.0, 8.0, 9.0), SAND_DARK, root);
+    stroke(pixmap, &line((44.5, 74.0), (45.5, 85.0)), 5.4, SAND_DARK, root);
+    fill(pixmap, &oval(49.0, 88.0, 9.5, 3.2), SAND_DARK, root);
 
-    // 身体
-    fill(
+    // 远侧胳膊：垂在身侧
+    stroke(pixmap, &line((41.0, 36.0), (34.0, 44.0)), 5.0, SAND_DARK, root);
+    stroke(pixmap, &line((34.0, 44.0), (38.0, 49.0)), 4.6, SAND_DARK, root);
+    fill(pixmap, &circle(37.5, 50.0, 3.0), SAND_DARK, root);
+
+    // 躯干：宽胯细腰、胸口往前顶，像街边斜着支起来站着
+    fill_gradient(
         pixmap,
         &curved(
-            (48.0, 38.0),
+            (50.0, 28.0),
             &[
-                [62.0, 38.0, 70.0, 50.0, 70.0, 62.0],
-                [70.0, 76.0, 60.0, 82.0, 48.0, 82.0],
-                [36.0, 82.0, 26.0, 76.0, 26.0, 62.0],
-                [26.0, 50.0, 34.0, 38.0, 48.0, 38.0],
+                [61.0, 28.0, 66.0, 38.0, 65.0, 48.0],
+                [64.0, 58.0, 61.0, 66.0, 52.0, 68.5],
+                [42.0, 71.0, 35.0, 62.0, 36.0, 50.0],
+                [37.0, 37.0, 41.0, 28.0, 50.0, 28.0],
             ],
         ),
-        CREAM,
+        ((50.0, 28.0), (50.0, 69.0)),
+        (SAND, SAND_DARK),
         root,
     );
 
-    // 育袋（品牌蓝）+ 袋口微光
+    // 浅色胸腹
+    fill(pixmap, &oval(48.0, 50.0, 8.5, 13.0), CREAM, root);
+
+    // 育袋：只留一道张开的袋口弧，袋里是品牌蓝
+    fill(pixmap, &oval(46.0, 64.0, 7.6, 5.2), POUCH, root);
+    stroke(
+        pixmap,
+        &arc((38.4, 61.4), &[[42.5, 57.0, 50.5, 56.8, 53.6, 61.4]]),
+        2.0,
+        SAND_DARK,
+        root,
+    );
+
+    // 近侧后腿：厚大腿 + 细小腿 + 长脚掌，脚趾抓地
+    fill(pixmap, &oval(56.0, 66.0, 11.0, 12.0), SAND, root);
+    stroke(pixmap, &line((57.0, 74.0), (56.0, 85.0)), 6.0, SAND, root);
+    fill(pixmap, &oval(62.0, 88.0, 11.5, 3.6), SAND, root);
+    stroke(
+        pixmap,
+        &arc((52.0, 88.6), &[[57.0, 90.6, 66.0, 90.6, 73.0, 88.0]]),
+        1.0,
+        SAND_DARK,
+        root,
+    );
+
+    // 近侧胳膊：屈起来把爪子护在胸前，街头站相
+    stroke(pixmap, &line((60.0, 36.0), (66.0, 44.0)), 6.0, SAND, root);
+    stroke(pixmap, &line((66.0, 44.0), (60.0, 48.0)), 5.6, SAND, root);
+    fill(pixmap, &circle(59.0, 49.0, 3.2), SAND, root);
+    fill(pixmap, &oval(58.2, 47.8, 1.3, 2.0), SAND_DARK, root);
+
+    // 耳朵：两只长耳向后上方支棱，随情绪轻抖
+    let far_ear = mul(root, rotate_about(50.0, 14.0, -0.26 + pose.ear * 0.55));
+    fill(pixmap, &oval(50.0, 9.5, 4.0, 8.5), SAND_DARK, far_ear);
+    fill(pixmap, &oval(50.0, 10.0, 1.9, 6.0), EAR_PINK, far_ear);
+
+    let near_ear = mul(root, rotate_about(58.0, 14.0, -0.06 - pose.ear * 0.8));
+    fill(pixmap, &oval(58.0, 8.5, 4.2, 9.0), SAND, near_ear);
+    fill(pixmap, &oval(58.0, 9.0, 2.0, 6.4), EAR_PINK, near_ear);
+
+    // 头
+    fill(pixmap, &circle(54.0, 19.5, 9.4), SAND, root);
+
+    // 长口鼻、鼻头、嘴
     fill(
         pixmap,
         &curved(
-            (47.0, 58.0),
+            (53.0, 22.0),
             &[
-                [57.0, 58.0, 63.0, 64.0, 63.0, 71.0],
-                [63.0, 78.0, 56.0, 80.0, 47.0, 80.0],
-                [38.0, 80.0, 33.0, 77.0, 33.0, 71.0],
-                [33.0, 64.0, 39.0, 58.0, 47.0, 58.0],
+                [62.0, 21.0, 69.0, 23.5, 70.5, 27.0],
+                [70.0, 30.0, 64.0, 31.5, 56.0, 30.5],
             ],
         ),
-        POUCH,
+        MUZZLE,
         root,
     );
-    fill(pixmap, &oval(48.0, 66.0, 6.0, 4.0), WHITE_SOFT, root);
-
-    // 前臂（圆头粗线 = 4.5 圆角的胶囊）
-    stroke(
-        pixmap,
-        &line((28.5, 56.5), (28.5, 68.5)),
-        9.0,
-        SAND,
-        mul(root, rotate_about(28.0, 62.0, -0.21)),
-    );
-    stroke(
-        pixmap,
-        &line((67.5, 56.5), (67.5, 68.5)),
-        9.0,
-        SAND,
-        mul(root, rotate_about(67.0, 62.0, 0.21)),
-    );
-
-    // 耳朵
-    let left_ear = mul(root, rotate_about(33.0, 17.0, -0.31 + pose.ear));
-    fill(pixmap, &oval(33.0, 17.0, 6.5, 12.0), CREAM, left_ear);
-    fill(pixmap, &oval(33.0, 18.0, 3.0, 7.0), EAR_PINK, left_ear);
-
-    let right_ear = mul(root, rotate_about(63.0, 17.0, 0.31 - pose.ear));
-    fill(pixmap, &oval(63.0, 17.0, 6.5, 12.0), CREAM, right_ear);
-    fill(pixmap, &oval(63.0, 18.0, 3.0, 7.0), EAR_PINK, right_ear);
-
-    // 头、口鼻、鼻头
-    fill(pixmap, &circle(48.0, 33.0, 17.0), CREAM, root);
-    fill(pixmap, &oval(48.0, 40.0, 10.5, 7.0), MUZZLE, root);
     fill(
         pixmap,
-        &triangle((48.0, 35.5), (51.6, 39.0), (44.4, 39.0)),
+        &oval(69.5, 26.5, 2.3, 1.8),
+        NOSE,
+        mul(root, rotate_about(69.5, 26.5, -0.15)),
+    );
+    stroke(
+        pixmap,
+        &arc((60.0, 30.6), &[[63.5, 32.2, 67.0, 31.6, 69.6, 29.6]]),
+        1.0,
         NOSE,
         root,
     );
 
-    eye(pixmap, 41.0, 31.0, 2.7, pose.blink, root);
-    eye(pixmap, 55.0, 31.0, 2.7, pose.blink, root);
-
-    fill(pixmap, &oval(34.0, 39.0, 3.4, 2.2), BLUSH, root);
-    fill(pixmap, &oval(62.0, 39.0, 3.4, 2.2), BLUSH, root);
+    // 眼睛、眉、腮红
+    eye(pixmap, 57.5, 18.5, 2.9, pose.blink, root);
+    stroke(
+        pixmap,
+        &arc((54.6, 14.8), &[[56.6, 13.2, 59.8, 13.4, 61.4, 15.2]]),
+        1.2,
+        SAND_DARK,
+        root,
+    );
+    fill(pixmap, &oval(60.5, 24.0, 3.2, 1.9), BLUSH, root);
 
     if pose.blink > 0.6 {
         // 闭眼时补一条弧线，像真的眯起来
         stroke(
             pixmap,
-            &curved((38.4, 31.0), &[[39.6, 32.4, 42.4, 32.4, 43.6, 31.0]]),
-            1.4,
-            INK,
-            root,
-        );
-        stroke(
-            pixmap,
-            &curved((52.4, 31.0), &[[53.6, 32.4, 56.4, 32.4, 57.6, 31.0]]),
-            1.4,
+            &arc((54.9, 18.5), &[[55.9, 19.9, 58.9, 19.9, 60.1, 18.5]]),
+            1.3,
             INK,
             root,
         );
@@ -434,15 +455,24 @@ fn kangaroo(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
 /* ---------- 巨鲸 ---------- */
 
 fn whale(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
-    // 尾鳍
-    let tail = mul(root, rotate_about(80.0, 50.0, pose.tail));
+    // 缓慢来回游：整体横向平移一个来回约 14 秒，朝游动方向微微低头
+    let swim = mul(
+        root,
+        mul(
+            Transform::from_translate(pose.swim * 7.0, 0.0),
+            rotate_about(48.0, 48.0, -pose.swim * 0.08),
+        ),
+    );
+
+    // 尾鳍：两片又厚又圆的扇形尾叶，绕尾柄上下扇
+    let tail = mul(swim, rotate_about(74.0, 44.0, pose.tail * 1.3));
     fill(
         pixmap,
         &curved(
-            (78.0, 50.0),
+            (74.0, 46.0),
             &[
-                [87.0, 42.0, 94.0, 39.0, 95.0, 44.0],
-                [94.0, 51.0, 88.0, 56.0, 81.0, 57.0],
+                [77.0, 34.0, 84.0, 28.0, 88.0, 34.0],
+                [86.0, 42.0, 80.0, 47.0, 73.0, 48.0],
             ],
         ),
         WHALE_DEEP,
@@ -451,10 +481,10 @@ fn whale(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
     fill(
         pixmap,
         &curved(
-            (78.0, 50.0),
+            (74.0, 42.0),
             &[
-                [87.0, 58.0, 94.0, 61.0, 95.0, 56.0],
-                [94.0, 49.0, 88.0, 44.0, 81.0, 43.0],
+                [77.0, 54.0, 84.0, 60.0, 88.0, 54.0],
+                [86.0, 46.0, 80.0, 41.0, 73.0, 40.0],
             ],
         ),
         WHALE_DEEP,
@@ -465,234 +495,305 @@ fn whale(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
     fill_gradient(
         pixmap,
         &curved(
-            (12.0, 50.0),
+            (17.0, 46.0),
             &[
-                [12.0, 33.0, 30.0, 23.0, 50.0, 23.0],
-                [69.0, 23.0, 81.0, 34.0, 82.0, 45.0],
-                [84.0, 58.0, 70.0, 70.0, 47.0, 70.0],
-                [26.0, 70.0, 12.0, 64.0, 12.0, 50.0],
+                [17.0, 33.0, 33.0, 24.5, 51.0, 25.0],
+                [66.0, 26.0, 74.0, 35.0, 75.5, 44.0],
+                [77.0, 53.0, 68.0, 62.0, 52.0, 63.0],
+                [33.0, 65.0, 17.0, 57.0, 17.0, 46.0],
             ],
         ),
-        ((48.0, 23.0), (48.0, 70.0)),
+        ((48.0, 24.0), (48.0, 64.0)),
         (WHALE_TOP, WHALE_BOTTOM),
-        root,
+        swim,
     );
 
     // 背鳍
     fill(
         pixmap,
         &curved(
-            (53.0, 24.0),
+            (53.0, 27.0),
             &[
-                [57.0, 15.0, 63.0, 13.0, 68.0, 16.0],
-                [63.0, 20.0, 59.0, 25.0, 57.0, 28.0],
+                [56.0, 21.5, 61.0, 20.5, 64.5, 22.5],
+                [60.5, 24.0, 57.5, 26.5, 56.5, 28.5],
             ],
         ),
         WHALE_DEEP,
-        root,
+        swim,
     );
 
     // 腹部荧光
     fill_gradient(
         pixmap,
         &curved(
-            (18.0, 54.0),
+            (22.0, 50.0),
             &[
-                [24.0, 65.0, 38.0, 70.0, 48.0, 70.0],
-                [64.0, 70.0, 77.0, 61.0, 81.0, 47.0],
-                [69.0, 58.0, 34.0, 62.0, 18.0, 54.0],
+                [27.0, 59.0, 38.0, 64.0, 50.0, 63.5],
+                [64.0, 63.0, 73.0, 56.0, 76.0, 46.0],
+                [66.0, 54.0, 36.0, 58.0, 22.0, 50.0],
             ],
         ),
-        ((48.0, 47.0), (48.0, 70.0)),
+        ((48.0, 48.0), (48.0, 64.0)),
         (BELLY_TOP, BELLY_BOTTOM),
-        root,
+        swim,
     );
 
     // 背部高光
     stroke(
         pixmap,
-        &curved((16.0, 44.0), &[[22.0, 31.0, 36.0, 24.0, 49.0, 24.0]]),
+        &arc((20.0, 42.0), &[[25.0, 30.0, 38.0, 25.5, 50.0, 25.5]]),
         1.6,
         CYAN,
-        root,
+        swim,
+    );
+
+    // 胸鳍：随情绪轻轻划水
+    fill(
+        pixmap,
+        &oval(38.0, 55.5, 7.4, 3.0),
+        WHALE_DEEP,
+        mul(swim, rotate_about(38.0, 55.5, 0.55 + pose.ear * 0.35)),
     );
 
     // 眼睛（半睁）
-    let eye = squash(root, 29.0, 43.0, 1.0 - pose.blink * 0.85);
-    fill(pixmap, &oval(29.0, 43.0, 6.4, 7.4), SNOW, eye);
-    fill(pixmap, &circle(28.4, 44.0, 3.3), NIGHT, eye);
-    fill(pixmap, &circle(27.4, 42.9, 1.1), (255, 255, 255, 255), eye);
+    let eye = squash(swim, 28.0, 43.0, 1.0 - pose.blink * 0.85);
+    fill(pixmap, &oval(28.0, 43.0, 6.2, 7.2), SNOW, eye);
+    fill(pixmap, &circle(27.2, 44.2, 3.2), NIGHT, eye);
+    fill(pixmap, &circle(26.2, 42.8, 1.1), (255, 255, 255, 255), eye);
 
     // 眉
     stroke(
         pixmap,
-        &curved((22.0, 38.4), &[[26.0, 36.6, 32.0, 36.8, 35.6, 39.0]]),
-        2.2,
+        &arc((21.5, 38.0), &[[25.0, 36.2, 31.0, 36.2, 34.5, 38.4]]),
+        2.0,
         (16, 29, 51, 217),
-        root,
+        swim,
     );
 
-    // 腮
-    fill(pixmap, &oval(22.0, 53.0, 4.0, 2.4), CYAN, root);
+    // 腮与嘴角：嘴线顺到下颌，再补一道喉腹褶
+    fill(pixmap, &oval(21.0, 52.0, 4.0, 2.4), CYAN, swim);
+    stroke(
+        pixmap,
+        &arc((17.0, 48.0), &[[22.0, 55.0, 30.0, 56.5, 38.0, 53.0]]),
+        1.4,
+        CYAN,
+        swim,
+    );
+    stroke(
+        pixmap,
+        &arc((19.0, 52.5), &[[25.0, 58.5, 32.0, 59.0, 39.0, 56.0]]),
+        1.0,
+        (34, 211, 238, 80),
+        swim,
+    );
 
-    // 气泡：随 puff 上浮
-    let rise = pose.puff * 10.0;
-    fill(pixmap, &circle(44.0, 17.0 - rise, 2.6), BUBBLE, root);
-    fill(pixmap, &circle(50.0, 13.0 - rise * 0.7, 1.9), BUBBLE, root);
-    fill(pixmap, &circle(40.0, 11.0 - rise * 0.4, 1.4), BUBBLE_SMALL, root);
+    // 喷气孔
+    fill(
+        pixmap,
+        &oval(46.0, 25.6, 2.6, 1.1),
+        NIGHT,
+        mul(swim, rotate_about(46.0, 25.6, -0.12)),
+    );
+
+    // 吐泡泡：三个相位错开，越往上越淡、越大
+    for (dx, offset, size) in [(-1.5f32, 0.0f32, 3.0f32), (3.0, 0.33, 2.2), (-4.5, 0.66, 1.5)] {
+        let p = (pose.puff + offset) % 1.0;
+        let alpha = ((1.0 - p) * 220.0) as u8;
+
+        fill(
+            pixmap,
+            &circle(46.0 + dx + p * 4.0, 24.0 - p * 17.0, size * (0.75 + p * 0.4)),
+            (0x8a, 0xd8, 0xf8, alpha),
+            swim,
+        );
+    }
 }
 
 /* ---------- 飞舟 ---------- */
 
 fn boat(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
-    // 云团
-    let drift = pose.puff * 9.0;
+    // 云海：船底两团软云缓缓横向漂
+    let drift = pose.puff * 8.0;
     fill(
         pixmap,
-        &oval(30.0 + drift, 82.0, 14.0, 4.4),
+        &oval(32.0 + drift, 89.0, 16.0, 4.0),
         CLOUD_LIGHT,
         root,
     );
     fill(
         pixmap,
-        &oval(62.0 + drift * 0.6, 86.0, 17.0, 4.8),
+        &oval(64.0 - drift * 0.7, 91.5, 17.0, 3.5),
         CLOUD_DARK,
         root,
     );
 
-    // 双翼
+    // 船尾的高翘尾鳍
     fill(
         pixmap,
         &curved(
-            (34.0, 44.0),
+            (15.0, 47.0),
             &[
-                [24.0, 34.0, 16.0, 34.0, 12.0, 40.0],
-                [18.0, 46.0, 26.0, 50.0, 34.0, 50.0],
-            ],
-        ),
-        WING,
-        mul(root, rotate_about(34.0, 47.0, pose.ear)),
-    );
-    fill(
-        pixmap,
-        &curved(
-            (62.0, 44.0),
-            &[
-                [72.0, 34.0, 80.0, 34.0, 84.0, 40.0],
-                [78.0, 46.0, 70.0, 50.0, 62.0, 50.0],
-            ],
-        ),
-        WING,
-        mul(root, rotate_about(62.0, 47.0, -pose.ear)),
-    );
-
-    // 桅杆
-    stroke(pixmap, &line((48.0, 20.0), (48.0, 50.0)), 2.4, MAST, root);
-
-    // 旗（品牌蓝）
-    fill(
-        pixmap,
-        &triangle((48.0, 21.0), (64.0, 25.0), (48.0, 30.0)),
-        FLAG,
-        mul(root, rotate_about(48.0, 25.0, pose.flag)),
-    );
-
-    // 船体
-    fill_gradient(
-        pixmap,
-        &{
-            let mut builder = tiny_skia::PathBuilder::new();
-            builder.move_to(10.0, 58.0);
-            builder.cubic_to(22.0, 78.0, 74.0, 78.0, 86.0, 58.0);
-            builder.line_to(79.0, 50.0);
-            builder.cubic_to(62.0, 57.0, 34.0, 57.0, 17.0, 50.0);
-            builder.close();
-            builder.finish().expect("船体路径必须非空")
-        },
-        ((48.0, 50.0), (48.0, 78.0)),
-        (WOOD_LIGHT, WOOD_DARK),
-        root,
-    );
-
-    // 木板线
-    stroke(
-        pixmap,
-        &curved((16.0, 52.0), &[[34.0, 59.0, 62.0, 59.0, 80.0, 52.0]]),
-        1.6,
-        WOOD_LINE,
-        root,
-    );
-    stroke(
-        pixmap,
-        &curved((20.0, 62.0), &[[34.0, 70.0, 62.0, 70.0, 76.0, 62.0]]),
-        1.4,
-        WOOD_LINE_SOFT,
-        root,
-    );
-
-    // 船尾小鳍
-    fill(
-        pixmap,
-        &curved(
-            (86.0, 58.0),
-            &[
-                [93.0, 53.0, 94.0, 45.0, 90.0, 40.0],
-                [88.0, 46.0, 85.0, 50.0, 82.0, 52.0],
+                [9.0, 43.0, 5.5, 34.0, 8.5, 26.5],
+                [12.5, 32.0, 15.5, 40.0, 19.0, 46.0],
             ],
         ),
         STERN,
         root,
     );
 
-    // 船头眼睛
-    let face = squash(root, 78.0, 54.0, 1.0 - pose.blink * 0.85);
-    fill(pixmap, &oval(74.0, 55.0, 4.2, 4.6), SNOW, face);
-    fill(pixmap, &oval(82.0, 53.0, 4.2, 4.6), SNOW, face);
-    fill(pixmap, &circle(75.0, 55.6, 2.1), NIGHT, face);
-    fill(pixmap, &circle(83.0, 53.6, 2.1), NIGHT, face);
-    fill(pixmap, &circle(74.3, 54.7, 0.7), (255, 255, 255, 255), face);
-    fill(pixmap, &circle(82.3, 52.7, 0.7), (255, 255, 255, 255), face);
+    // 桅杆
+    stroke(pixmap, &line((46.0, 58.0), (46.0, 9.0)), 3.0, MAST, root);
+
+    // 主帆：兜满风鼓起的大肚子，上下缘都往外涨
+    let sail = curved(
+        (19.0, 26.0),
+        &[
+            [15.0, 35.0, 18.0, 44.0, 26.0, 48.0],
+            [41.0, 44.0, 58.0, 41.0, 70.0, 45.0],
+            [75.0, 37.0, 76.0, 30.0, 74.0, 23.5],
+        ],
+    );
+    fill_gradient(
+        pixmap,
+        &sail,
+        ((19.0, 24.0), (46.0, 48.0)),
+        (SAIL, SAIL_SHADE),
+        root,
+    );
+    stroke(pixmap, &sail, 1.0, SAIL_LINE, root);
+
+    // 竖帆缝：三道从帆顶缝到帆脚，布面才读成一块布而不是一卷纸
+    for (start, curve) in [
+        ((32.0, 24.8), [31.2, 33.0, 31.6, 41.0, 33.6, 46.8]),
+        ((46.0, 24.2), [45.2, 33.0, 45.6, 41.0, 47.2, 45.8]),
+        ((60.0, 23.8), [59.2, 32.0, 59.6, 40.0, 61.2, 45.0]),
+    ] {
+        stroke(pixmap, &arc(start, &[curve]), 1.0, SAIL_LINE, root);
+    }
+
+    // 横桁压在帆顶：帆是挂在杆上的
+    stroke(pixmap, &line((17.0, 27.0), (77.0, 23.0)), 2.6, MAST, root);
+
+    // 桅顶旗
+    fill(
+        pixmap,
+        &triangle((46.0, 9.0), (64.0, 13.5), (46.0, 18.0)),
+        FLAG,
+        mul(root, rotate_about(46.0, 13.5, pose.flag)),
+    );
+
+    // 两侧木翼：扇动时翼尖上下摆，翼根压在船体后面
+    wooden_wing(pixmap, -1.0, pose.ear, root);
+    wooden_wing(pixmap, 1.0, -pose.ear, root);
+
+    // 船体：船首尖在右、船尾高翘在左
+    let hull = curved(
+        (91.0, 50.0),
+        &[
+            [86.0, 64.0, 74.0, 74.0, 58.0, 77.0],
+            [40.0, 80.0, 22.0, 76.0, 13.0, 66.0],
+            [8.0, 60.0, 9.0, 52.0, 12.0, 46.0],
+        ],
+    );
+    fill_gradient(
+        pixmap,
+        &hull,
+        ((48.0, 48.0), (48.0, 79.0)),
+        (WOOD_LIGHT, WOOD_DARK),
+        root,
+    );
+
+    // 甲板压条与舷板缝
+    stroke(
+        pixmap,
+        &arc((12.0, 47.0), &[[30.0, 53.0, 62.0, 54.0, 90.0, 50.0]]),
+        2.4,
+        WOOD_EDGE,
+        root,
+    );
+    stroke(
+        pixmap,
+        &arc((13.0, 62.0), &[[30.0, 68.0, 58.0, 70.0, 84.0, 63.0]]),
+        1.4,
+        WOOD_LINE,
+        root,
+    );
+    stroke(
+        pixmap,
+        &arc((18.0, 71.0), &[[34.0, 76.0, 56.0, 77.0, 74.0, 71.0]]),
+        1.2,
+        WOOD_LINE_SOFT,
+        root,
+    );
+
+    // 船首斜桁
+    stroke(pixmap, &line((86.0, 50.0), (95.0, 38.0)), 2.2, MAST, root);
+
+    // 舷窗
+    for (wx, wy) in [(32.0, 64.0), (58.0, 66.0)] {
+        fill(pixmap, &circle(wx, wy, 2.6), WOOD_EDGE, root);
+        fill(pixmap, &circle(wx, wy, 1.5), (0xf2, 0xc9, 0x7a, 0xff), root);
+    }
+
+    // 船头的脸
+    let face = squash(root, 82.0, 58.0, 1.0 - pose.blink * 0.85);
+    fill(pixmap, &oval(78.0, 60.0, 3.4, 4.0), SNOW, face);
+    fill(pixmap, &oval(86.0, 57.0, 3.4, 4.0), SNOW, face);
+    fill(pixmap, &circle(79.0, 60.6, 1.7), NIGHT, face);
+    fill(pixmap, &circle(86.8, 57.6, 1.7), NIGHT, face);
+    fill(pixmap, &circle(78.3, 59.8, 0.65), SNOW, face);
+    fill(pixmap, &circle(86.1, 56.8, 0.65), SNOW, face);
 
     // 眉
     stroke(
         pixmap,
-        &curved((66.0, 47.0), &[[70.0, 44.6, 76.0, 44.2, 80.0, 46.0]]),
-        1.8,
-        BROW,
+        &arc((75.0, 53.5), &[[78.0, 51.5, 84.0, 51.0, 88.0, 52.8]]),
+        1.6,
+        WOOD_EDGE,
         root,
     );
-
-    // 桨轮
-    paddle(pixmap, 24.0, 64.0, 9.5, 2.4, pose.wheel, root);
-    paddle(pixmap, 70.0, 68.0, 7.5, 2.2, pose.wheel * 1.15, root);
 }
 
-fn paddle(
-    pixmap: &mut Pixmap,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    width: f32,
-    angle: f32,
-    root: Transform,
-) {
-    let transform = mul(root, rotate_about(cx, cy, angle));
+/// 一侧木翼：翼根在舷侧上沿，宽膜面 + 扇开的木骨，`side` 取 -1 是左翼、+1 是右翼
+fn wooden_wing(pixmap: &mut Pixmap, side: f32, angle: f32, root: Transform) {
+    let x = |v: f32| 48.0 + side * (48.0 - v);
+    let pivot = (x(24.0), 45.0);
+    let wing = mul(root, rotate_about(pivot.0, pivot.1, angle));
 
-    fill(pixmap, &circle(cx, cy, radius), PADDLE_FILL, transform);
-    stroke(pixmap, &circle(cx, cy, radius), 2.0, WOOD_EDGE, transform);
+    // 膜面：又宽又鼓的一片，翼尖比翼根更靠上
+    let membrane = curved(
+        (x(24.0), 39.0),
+        &[
+            [x(17.0), 33.0, x(9.0), 29.0, x(2.0), 27.0],
+            [x(6.0), 36.0, x(14.0), 45.0, x(21.0), 51.0],
+            [x(23.0), 54.0, x(24.5), 50.0, x(24.0), 45.0],
+        ],
+    );
+
+    fill(pixmap, &membrane, WOOD_DARK, wing);
+    stroke(pixmap, &membrane, 1.2, WOOD_EDGE, wing);
+
+    // 主骨 + 两根扇骨：从翼根扇形摊开
     stroke(
         pixmap,
-        &line((cx, cy - radius * 0.9), (cx, cy + radius * 0.9)),
-        width,
-        PADDLE_STICK,
-        transform,
+        &line((x(24.0), 42.0), (x(5.0), 28.0)),
+        2.2,
+        WOOD_LIGHT,
+        wing,
     );
     stroke(
         pixmap,
-        &line((cx - radius * 0.9, cy), (cx + radius * 0.9, cy)),
-        width,
-        PADDLE_STICK,
-        transform,
+        &line((x(24.0), 46.0), (x(8.0), 36.0)),
+        1.8,
+        WOOD_LIGHT,
+        wing,
+    );
+    stroke(
+        pixmap,
+        &line((x(24.0), 50.0), (x(14.0), 47.0)),
+        1.4,
+        WOOD_LIGHT,
+        wing,
     );
 }
 

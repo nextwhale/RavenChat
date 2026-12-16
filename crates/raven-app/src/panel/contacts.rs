@@ -86,7 +86,7 @@ fn controls(s: &Rc<State>, t: &'static Tr, dark: bool) -> AnyElement {
                 })
                 .child(checkbox(s.only_favorites.get(), dark))
                 .child(
-                    text("仅收藏")
+                    text(t.contacts_only_favorites)
                         .text_size(px(theme::FS_SMALL - 1.0))
                         .text_color(|| theme::muted()),
                 ),

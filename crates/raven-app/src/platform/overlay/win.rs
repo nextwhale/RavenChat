@@ -253,7 +253,7 @@ fn run_window() {
     unsafe {
         let instance = GetModuleHandleW(null());
         let class = wide("ls-overlay");
-        let title = wide("渡鸦");
+        let title = wide(raven_core::i18n::english_name());
 
         let atom = RegisterClassExW(&WNDCLASSEXW {
             cb_size: size_of::<WNDCLASSEXW>() as u32,
@@ -691,18 +691,21 @@ fn show_pet_menu(hwnd: isize) {
     const TPM_RIGHTBUTTON: u32 = 0x0002;
     const TPM_RETURNCMD: u32 = 0x0100;
 
+    // 菜单文案跟随界面语言（scene 由应用线程同步过来）
+    let t = raven_core::i18n::tr(shared().scene.lang);
+
     unsafe {
         // TrackPopupMenu 需要前台窗口才能在点别处时自动收起
         SetForegroundWindow(hwnd);
 
         let menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, CMD_MAIN as usize, wide("主窗口").as_ptr());
+        AppendMenuW(menu, MF_STRING, CMD_MAIN as usize, wide(t.pet_menu_main).as_ptr());
 
         let skins = [
-            (crate::pet::Skin::Raven, "渡鸦"),
-            (crate::pet::Skin::Kangaroo, "袋鼠"),
-            (crate::pet::Skin::Whale, "鲸鱼"),
-            (crate::pet::Skin::Boat, "小船"),
+            (crate::pet::Skin::Raven, t.skin_raven),
+            (crate::pet::Skin::Kangaroo, t.skin_kangaroo),
+            (crate::pet::Skin::Whale, t.skin_whale),
+            (crate::pet::Skin::Boat, t.skin_boat),
         ];
         let current = shared().scene.skin;
         let sub = CreatePopupMenu();
@@ -718,7 +721,7 @@ fn show_pet_menu(hwnd: isize) {
             );
         }
 
-        AppendMenuW(menu, MF_POPUP | MF_STRING, sub as usize, wide("主题").as_ptr());
+        AppendMenuW(menu, MF_POPUP | MF_STRING, sub as usize, wide(t.pet_menu_theme).as_ptr());
 
         let (x, y) = cursor_pos();
         let cmd = TrackPopupMenuEx(

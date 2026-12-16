@@ -222,7 +222,7 @@
     display: flex;
     align-items: center;
   }
-  .chat-head .title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-head .title { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-head .sub { font-size: 12px; color: var(--muted); margin-left: auto; flex-shrink: 0; }
   #msgs {
     flex: 1;
@@ -328,6 +328,10 @@
   }
   .ttl-btn.on { color: var(--brand); }
   .ttl-btn svg { width: 20px; height: 20px; }
+  /* 收藏：空心星 = 未收藏，实心星 = 已收藏（和桌面端一致） */
+  .fav-btn svg { width: 18px; height: 18px; }
+  .fav-btn.on { color: var(--brand); }
+  .fav-btn.on svg { fill: currentColor; }
   .ttl-sheet { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 30; }
   .ttl-sheet.on { display: block; }
   .ttl-card {
@@ -399,6 +403,9 @@
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
     <div class="title" id="chat-title">聊天</div>
+    <button class="ttl-btn fav-btn" id="fav-btn" aria-label="收藏联系人">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.7 5.7 6.3.9-4.6 4.4 1.1 6.2-5.5-3-5.5 3 1.1-6.2L3 9.6l6.3-.9z"/></svg>
+    </button>
     <button class="ttl-btn" id="ttl-btn" aria-label="消息时效">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
     </button>
@@ -460,7 +467,8 @@
       chatTitle: '聊天',
       offline: '离线',
       webDev: '网页设备',
-      toHost: '发文件传到此电脑',
+      favorite: '收藏联系人',
+      favFail: '收藏失败，请重试',
       inputPh: '发消息…',
       send: '发送',
       pickFile: '发文件（传到这台电脑）',
@@ -508,7 +516,8 @@
       chatTitle: 'Chat',
       offline: 'Offline',
       webDev: 'Web device',
-      toHost: 'Files go to this PC',
+      favorite: 'Favorite contact',
+      favFail: 'Cannot update favorite',
       inputPh: 'Message…',
       send: 'Send',
       pickFile: 'Send file (to this PC)',
@@ -1001,6 +1010,9 @@
 
       if (reply.ok) {
         peers = reply.peers.filter(p => p.id !== uid);
+
+        if (activeId) refreshFavBtn();
+
         renderAll();
       }
     } catch (e) {
@@ -1228,7 +1240,8 @@
 
     document.getElementById('chat-title').textContent = s.name || id.slice(0, 8);
     document.getElementById('chat-sub').textContent =
-      (p && !p.online ? t('offline') : ((s.platform || '').indexOf('web-') === 0 ? t('webDev') : t('toHost')));
+      (p && !p.online ? t('offline') : ((s.platform || '').indexOf('web-') === 0 ? t('webDev') : ''));
+    refreshFavBtn();
 
     peopleEl.classList.remove('on');
     chatEl.classList.add('on');
@@ -1304,6 +1317,37 @@
 
   ttlSheet.onclick = (e) => {
     if (e.target === ttlSheet) ttlSheet.classList.remove('on');
+  };
+
+  /* ---------- 收藏：与桌面端共用同一份状态（宿主 main.db） ---------- */
+
+  const favBtn = document.getElementById('fav-btn');
+
+  function refreshFavBtn() {
+    const p = peers.find(x => x.id === activeId);
+
+    favBtn.className = 'ttl-btn fav-btn' + (p && p.fav ? ' on' : '');
+    favBtn.setAttribute('aria-label', t('favorite'));
+  }
+
+  favBtn.onclick = async () => {
+    if (!activeId) return;
+
+    const p = peers.find(x => x.id === activeId);
+    const name = (p && p.name) || (sessions[activeId] && sessions[activeId].name) || '';
+
+    try {
+      const reply = await post('/api/fav?to=' + encodeURIComponent(activeId) +
+        '&name=' + encodeURIComponent(name), '', 'application/json').then(r => r.json());
+
+      if (!reply.ok) throw new Error('HTTP');
+
+      if (p) p.fav = !!reply.fav;
+
+      refreshFavBtn();
+    } catch (e) {
+      toast(t('favFail'), true);
+    }
   };
 
   /* ---------- 收消息：/api/poll 按发送者名字归入会话，按消息 id 去重 ---------- */
@@ -1547,6 +1591,7 @@
     document.getElementById('send').textContent = t('send');
     document.getElementById('pick').setAttribute('aria-label', t('pickFile'));
     document.getElementById('ttl-btn').setAttribute('aria-label', t('ttlTitle'));
+    document.getElementById('fav-btn').setAttribute('aria-label', t('favorite'));
     document.getElementById('chat-title').textContent = t('chatTitle');
 
     const statusEl = document.getElementById('status');

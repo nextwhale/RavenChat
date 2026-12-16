@@ -40,6 +40,8 @@ pub struct Scene {
     pub ring: Option<Ring>,
     /// `Some` 时在头顶冒一个提示气泡
     pub bubble: Option<Bubble>,
+    /// 当前界面语言：原生右键菜单等宿主侧文案按它取词
+    pub lang: raven_core::i18n::Lang,
 }
 
 impl Default for Scene {
@@ -51,6 +53,7 @@ impl Default for Scene {
             badge: false,
             ring: None,
             bubble: None,
+            lang: raven_core::i18n::Lang::En,
         }
     }
 }

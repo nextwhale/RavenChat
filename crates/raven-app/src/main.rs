@@ -95,7 +95,7 @@ fn main() -> std::process::ExitCode {
     let result = nsh_platform_windows::run_app(
         nsh_platform_windows::AppSource::Rust(root),
         nsh_platform_windows::AppOptions {
-            title: "渡鸦".to_owned(),
+            title: raven_core::i18n::english_name().to_owned(),
             app_id: "com.qingchuan.local-sender".to_owned(),
             size: (300, 380),
             transparent: true,
@@ -120,7 +120,7 @@ fn main() -> std::process::ExitCode {
     let result = nsh_platform_macos::run_app(
         nsh_platform_macos::AppSource::Rust(root),
         nsh_platform_macos::AppOptions {
-            title: "渡鸦".to_owned(),
+            title: raven_core::i18n::english_name().to_owned(),
             app_id: "com.qingchuan.local-sender".to_owned(),
             size: (300, 380),
             transparent: true,
@@ -150,7 +150,7 @@ fn main() -> std::process::ExitCode {
     let result = nsh_platform_linux::run_app(
         nsh_platform_linux::AppSource::Rust(root),
         nsh_platform_linux::AppOptions {
-            title: "渡鸦".to_owned(),
+            title: raven_core::i18n::english_name().to_owned(),
             app_id: "com.qingchuan.local-sender".to_owned(),
             size: (300, 380),
             single_instance: true,

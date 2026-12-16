@@ -41,17 +41,24 @@ fn list(s: &Rc<State>, dark: bool) -> AnyElement {
         let open_state = s.clone();
         let id = row.id.clone();
 
-        column = column.child(row_view(row, dark, move || open_state.open_chat(&id)));
+        column = column.child(row_view(row, dark, s.lang.get(), move || {
+            open_state.open_chat(&id)
+        }));
     }
 
     column.into_element()
 }
 
 /// 一条会话：头像 + 昵称 + 摘要，右侧时间与未读红点
-fn row_view(row: ConvRow, dark: bool, on_open: impl Fn() + 'static) -> AnyElement {
+fn row_view(
+    row: ConvRow,
+    dark: bool,
+    lang: raven_core::i18n::Lang,
+    on_open: impl Fn() + 'static,
+) -> AnyElement {
     let name = row.name.clone();
     let preview = ellipsize_by(&row.preview, 124.0);
-    let time = ago(row.at);
+    let time = ago(row.at, lang);
     let unread = row.unread;
     let online = row.online;
 

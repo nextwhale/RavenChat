@@ -28,6 +28,8 @@ pub struct StoredMessage {
     pub reply_text: Option<String>,
     /// 被查看的 Unix 毫秒时刻；0 = 还没看过（阅后即焚从这里起算）
     pub viewed_at: i64,
+    /// 已撤回：内容不再展示（本地记录还留着这一行占位）
+    pub recalled: bool,
 }
 
 pub struct ChatDb {
@@ -60,7 +62,8 @@ impl ChatDb {
                file_name TEXT,
                file_path TEXT,
                reply_id INTEGER,
-               reply_text TEXT
+               reply_text TEXT,
+               recalled INTEGER NOT NULL DEFAULT 0
              );
              CREATE INDEX IF NOT EXISTS messages_peer ON messages(peer_id, id);",
         )?;
@@ -71,6 +74,10 @@ impl ChatDb {
         );
         // 图片消息：老库补列（已存在时报错，忽略即可）
         let _ = conn.execute_batch("ALTER TABLE messages ADD COLUMN img_path TEXT;");
+        // 撤回：老库补列（已存在时报错，忽略即可）
+        let _ = conn.execute_batch(
+            "ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0;",
+        );
 
         Ok(Self { conn })
     }
@@ -78,7 +85,7 @@ impl ChatDb {
     pub fn load(&self) -> rusqlite::Result<Vec<StoredMessage>> {
         let mut statement = self.conn.prepare(
             "SELECT id, peer_id, outgoing, text, at_ms, status, mid,
-                    file_name, file_path, reply_id, reply_text, viewed_at, img_path
+                    file_name, file_path, reply_id, reply_text, viewed_at, img_path, recalled
              FROM messages ORDER BY id ASC",
         )?;
 
@@ -102,6 +109,7 @@ impl ChatDb {
                     .map(|text| super::crypto::storage_open(&text)),
                 viewed_at: row.get::<_, i64>(11).unwrap_or(0),
                 img_path: row.get::<_, Option<String>>(12).unwrap_or(None),
+                recalled: row.get::<_, i64>(13).unwrap_or(0) != 0,
             })
         })?;
 
@@ -121,8 +129,8 @@ impl ChatDb {
         self.conn.execute(
             "INSERT OR REPLACE INTO messages
              (id, peer_id, outgoing, text, at_ms, status, mid,
-              file_name, file_path, reply_id, reply_text, viewed_at, img_path)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+              file_name, file_path, reply_id, reply_text, viewed_at, img_path, recalled)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 message.id,
                 message.peer_id,
@@ -143,6 +151,7 @@ impl ChatDb {
                     .map(|text| super::crypto::storage_seal(text)),
                 message.viewed_at,
                 message.img_path,
+                message.recalled as i64,
             ],
         )?;
 
@@ -195,6 +204,7 @@ mod tests {
             reply_id: None,
             reply_text: None,
             viewed_at: 0,
+            recalled: false,
         }
     }
 

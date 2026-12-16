@@ -1,7 +1,7 @@
 //! 界面文案：按语言取一份 `const Tr`，字段缺失直接编译失败。
 //!
 //! 不使用 key 字符串查表，杜绝拼写错漏；新增一条文案只需改
-//! `tr_fields!` 一处，17 个语言文件会立刻报缺字段。
+//! `tr_fields!` 一处，19 个语言文件会立刻报缺字段。
 
 mod ar;
 mod de;
@@ -13,6 +13,8 @@ mod id;
 mod it;
 mod ja;
 mod ko;
+mod ms;
+mod pl;
 mod pt;
 mod ru;
 mod th;
@@ -82,6 +84,65 @@ tr_fields!(
     tab_contacts,
     filter_hint,
     empty_messages,
+    file_rejected,
+    app_tooltip,
+    action_back,
+    action_send,
+    action_copy,
+    action_reply,
+    action_delete,
+    action_recall,
+    action_open,
+    action_cancel,
+    file_offer_title,
+    chat_placeholder,
+    empty_chat,
+    notice_image_too_big,
+    notice_image_limit,
+    reply_prefix,
+    time_just_now,
+    time_minutes_ago,
+    time_hours_ago,
+    reveal_finder,
+    reveal_folder,
+    delete_title,
+    delete_description,
+    recalled_self,
+    recalled_peer,
+    recalled_reedit_hint,
+    recalled_reedit,
+    preview_recalled,
+    preview_file_tag,
+    preview_image_tag,
+    qr_failed,
+    profile_title,
+    profile_status,
+    profile_avatar,
+    profile_address,
+    ttl_title,
+    ttl_off,
+    ttl_hint_on,
+    ttl_hint_off,
+    unit_minutes,
+    unit_hours,
+    unit_days,
+    subnets_title,
+    subnets_probing,
+    subnets_empty,
+    subnets_hint,
+    subnets_all,
+    subnets_local_only,
+    contacts_only_favorites,
+    picker_title,
+    picker_all_files,
+    image_view_title,
+    image_broken,
+    fallback_peer,
+    fallback_phone,
+    fallback_file,
+    fallback_image,
+    pet_menu_main,
+    pet_menu_theme,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,10 +164,12 @@ pub enum Lang {
     Ar,
     Hi,
     Th,
+    Ms,
+    Pl,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 17] = [
+    pub const ALL: [Lang; 19] = [
         Lang::ZhHans,
         Lang::ZhHant,
         Lang::En,
@@ -124,6 +187,8 @@ impl Lang {
         Lang::Ar,
         Lang::Hi,
         Lang::Th,
+        Lang::Ms,
+        Lang::Pl,
     ];
 
     /// 只看主语言标签；`zh` 再看地区决定简繁，`in` 视为 `id`
@@ -152,6 +217,8 @@ impl Lang {
             "ar" => Lang::Ar,
             "hi" => Lang::Hi,
             "th" => Lang::Th,
+            "ms" => Lang::Ms,
+            "pl" => Lang::Pl,
             "en" => Lang::En,
             _ => Lang::En,
         }
@@ -183,6 +250,8 @@ impl Lang {
             Lang::Ar => "ar",
             Lang::Hi => "hi",
             Lang::Th => "th",
+            Lang::Ms => "ms",
+            Lang::Pl => "pl",
         }
     }
 
@@ -206,6 +275,8 @@ impl Lang {
             Lang::Ar => "العربية",
             Lang::Hi => "हिन्दी",
             Lang::Th => "ไทย",
+            Lang::Ms => "Bahasa Melayu",
+            Lang::Pl => "Polski",
         }
     }
 
@@ -239,6 +310,8 @@ pub fn tr(lang: Lang) -> &'static Tr {
         Lang::Ar => &ar::TR,
         Lang::Hi => &hi::TR,
         Lang::Th => &th::TR,
+        Lang::Ms => &ms::TR,
+        Lang::Pl => &pl::TR,
     }
 }
 
@@ -268,6 +341,8 @@ mod tests {
         assert_eq!(Lang::from_tag("ar-EG"), Lang::Ar);
         assert_eq!(Lang::from_tag("hi-IN"), Lang::Hi);
         assert_eq!(Lang::from_tag("th-TH"), Lang::Th);
+        assert_eq!(Lang::from_tag("ms-MY"), Lang::Ms);
+        assert_eq!(Lang::from_tag("pl-PL"), Lang::Pl);
         assert_eq!(Lang::from_tag("zh-TW"), Lang::ZhHant);
         assert_eq!(Lang::from_tag("zh-CN"), Lang::ZhHans);
         assert_eq!(Lang::from_tag("xx-YY"), Lang::En);

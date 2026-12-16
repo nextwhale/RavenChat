@@ -6,6 +6,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use raven_core::chatdb::{ChatDb, StoredMessage};
@@ -50,6 +51,8 @@ pub enum LineStatus {
     Sent,
     /// 网络失败、被拒收或超时
     Failed,
+    /// 对方明确拒收：整行换成一行灰色系统提示，不再当正常消息显示
+    Rejected,
 }
 
 /// 一条消息的引用回复：目标行号 + 引用时截下的缩略文字
@@ -78,6 +81,8 @@ pub struct ChatLine {
     pub reply: Option<ReplyRef>,
     /// 被查看的 Unix 毫秒时刻；0 = 还没看过，阅后即焚从这里起算
     pub viewed_at: i64,
+    /// 已撤回：气泡换成一行灰色提示（文本消息仍可「重新编辑」）
+    pub recalled: bool,
 }
 
 /// 等网页设备取走的出站消息：后台线程轮询宿主 `/api/acked` 判断送达
@@ -104,6 +109,8 @@ const ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 pub const IMAGE_MAX_BYTES: u64 = 3 * 1024 * 1024;
 /// 一次最多一起发的图片数
 pub const IMAGE_MAX_COUNT: usize = 10;
+/// 撤回时限：发出后 3 分钟内才能撤回
+pub const RECALL_WINDOW: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// 解码好的缩略图：原始尺寸 + 縮到最长边 `side` 内的 RGBA 像素
 #[derive(Debug, Clone, PartialEq)]
@@ -189,6 +196,8 @@ pub struct State {
     web_hub: WebHub,
     /// 发现表的镜像：H5 的 /api/peers 列表与 /api/relay 代转发靠它
     peer_mirror: PeerMirror,
+    /// 网页端点过星：新一轮泵循环把收藏从主库重载回来（桌面端界面同步）
+    fav_dirty: Arc<AtomicBool>,
     /// 设置改动待落盘（输入框逐字改时不立刻写盘）
     pub dirty: Cell<bool>,
     /// 面板窗口句柄；打开后常驻，托盘点击只做定位与显示/隐藏
@@ -415,6 +424,22 @@ impl State {
             })
         };
 
+        // 网页端「收藏」：和桌面端共用 main.db 的 contacts 表。
+        // 另开一条连接（WAL，短写），切完置脏标记让泵循环重载界面上的收藏
+        let fav_dirty = Arc::new(AtomicBool::new(false));
+        let fav_toggle: raven_core::transfer::FavToggle = {
+            let dirty = Arc::clone(&fav_dirty);
+
+            Arc::new(move |peer_id: &str, name: &str| {
+                let db = MainDb::open(&MainDb::default_path()).ok()?;
+                let fav = db.toggle_favorite(peer_id, name).ok()?;
+
+                dirty.store(true, Ordering::Relaxed);
+
+                Some(fav)
+            })
+        };
+
         let web = raven_core::transfer::serve(
             Arc::clone(&inbox),
             Arc::clone(&offers),
@@ -429,6 +454,7 @@ impl State {
             }),
             settings.device_id.clone(),
             pk_lookup,
+            fav_toggle,
         )
         .map_err(|err| log::warn!("传输服务没起来（{err}），手机扫码会连不上"))
         .ok();
@@ -559,6 +585,7 @@ impl State {
             chats_db,
             web_hub,
             peer_mirror,
+            fav_dirty,
             settings: RefCell::new(settings),
             dirty: Cell::new(migrated),
             panel: RefCell::new(None),
@@ -605,6 +632,13 @@ impl State {
 
     /// 把发现表同步到界面信号；只在真变了的时候写，避免每轮重绘
     pub fn refresh_peers(&self) {
+        // 网页端点过星：收藏在主库改了，这里重载成界面状态
+        if self.fav_dirty.swap(false, Ordering::Relaxed) {
+            if let Some(db) = self.main_db.as_ref() {
+                self.favorites.set(db.load_contacts());
+            }
+        }
+
         let Some(discovery) = self.discovery.as_ref() else {
             return;
         };
@@ -625,6 +659,7 @@ impl State {
         discovery.set_active_chat(chat_ip);
 
         // 同步镜像给 H5：/api/peers 列表 + /api/relay 代转发查地址
+        let favorites = self.favorites.get_untracked();
         let mut mirror_list: Vec<MirrorPeer> = peers
             .iter()
             .map(|p| MirrorPeer {
@@ -634,6 +669,7 @@ impl State {
                 ip: p.ip.clone(),
                 port: p.port,
                 online: p.online,
+                fav: favorites.iter().any(|c| c.peer_id == p.id),
             })
             .collect();
 
@@ -651,6 +687,7 @@ impl State {
                         ip: String::new(),
                         port: 0,
                         online: false,
+                        fav: favorites.iter().any(|f| f.peer_id == c.peer_id),
                     });
                 }
             }
@@ -678,6 +715,7 @@ impl State {
                         .unwrap_or_default(),
                     port: raven_core::transfer::PORT,
                     online: true,
+                    fav: favorites.iter().any(|c| c.peer_id == settings.device_id),
                 },
             );
         }
@@ -720,6 +758,12 @@ impl State {
                 item.from_id.clone()
             };
 
+            // 撤回通知：把对方那条消息清掉换提示，不新增消息、不算未读
+            if item.kind == raven_core::transfer::Kind::Recall {
+                self.apply_recall(&device_id, &item.text);
+                continue;
+            }
+
             // 图片文件：挪进 received 相邻的 cache/imgs，按图片消息上屏
             let img_path = match item.kind {
                 raven_core::transfer::Kind::File
@@ -746,9 +790,10 @@ impl State {
                     at: item.at,
                     id: self.next_line_id(),
                     status: LineStatus::Sent,
-                    mid: String::new(),
+                    mid: item.mid.clone(),
                     reply: None,
                     viewed_at: 0,
+                    recalled: false,
                 },
             );
 
@@ -777,14 +822,24 @@ impl State {
             }
         }
 
+        // 撤回通知不算未读：统计时把这类控制消息剔除
+        let silent = snapshot
+            .iter()
+            .filter(|item| item.kind == raven_core::transfer::Kind::Recall)
+            .count();
+
         self.received.set(snapshot);
 
         if visible {
-            self.seen.set(total);
+            self.seen.set(total - silent);
         }
 
-        self.unread
-            .set(total.saturating_sub(self.seen.get()).min(99) as u32);
+        self.unread.set(
+            total
+                .saturating_sub(silent)
+                .saturating_sub(self.seen.get())
+                .min(99) as u32,
+        );
     }
 
     /// 把待确认的文件提议同步到界面；只在真变了的时候写
@@ -974,7 +1029,9 @@ impl State {
     /// 右键「回复」：记下要引用的消息；图片消息引用成「[图片]」
     pub fn set_reply(&self, line: &ChatLine) {
         let text: String = if line.text.is_empty() && line.img.is_some() {
-            "[图片]".to_owned()
+            raven_core::i18n::tr(self.lang.get())
+                .preview_image_tag
+                .to_owned()
         } else {
             line.text.chars().take(80).collect()
         };
@@ -1263,6 +1320,7 @@ impl State {
             img: None,
             reply: None,
             viewed_at: 0,
+            recalled: false,
         }
     }
 
@@ -1335,9 +1393,12 @@ impl State {
         #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
         {
             let state = crate::state::state();
+            let lang = self.lang.get();
             nsh_core::element::spawn(async move {
-                let picked =
-                    nsh_core::element::run_on_main_thread(crate::platform::picker::pick_file).await;
+                let picked = nsh_core::element::run_on_main_thread(move || {
+                    crate::platform::picker::pick_file(lang)
+                })
+                .await;
 
                 if let Ok(Some(path)) = picked {
                     state.send_picked_file(&peer, path);
@@ -1348,7 +1409,7 @@ impl State {
 
         #[cfg(not(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos")))))]
         {
-            let Some(path) = crate::platform::picker::pick_file() else {
+            let Some(path) = crate::platform::picker::pick_file(self.lang.get()) else {
                 return;
             };
             self.send_picked_file(&peer, path);
@@ -1363,7 +1424,7 @@ impl State {
                 .unwrap_or(false);
 
             if too_big {
-                self.set_notice("图片超过 3MB，发送失败");
+                self.set_notice(raven_core::i18n::tr(self.lang.get()).notice_image_too_big);
                 return;
             }
 
@@ -1374,7 +1435,7 @@ impl State {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "文件".to_owned());
+            .unwrap_or_else(|| raven_core::i18n::tr(self.lang.get()).fallback_file.to_owned());
 
         let line = self.outgoing_line(name.clone(), Some((name, path.clone())));
         let mid = line.mid.clone();
@@ -1382,6 +1443,28 @@ impl State {
         self.push_line(&peer.id, line);
         self.record_chat(&peer.id, &peer.name, peer.platform.key());
         self.transfer_to(peer, "", Some(path), line_id, &mid);
+    }
+
+    /// 把文件拖进会话窗口松手：立即发给当前会话的联系人。
+    /// `uris` 是系统拖放给的 `file:` URL（含百分号转义），逐个还原路径后
+    /// 走与「选择文件」相同的发送流程（图片 ≤3MB 按图片消息发）。
+    pub fn drop_files_on_chat(&self, uris: Vec<String>) {
+        let Some(peer) = self.active_peer() else {
+            return;
+        };
+
+        for uri in uris {
+            let Some(path) = nsh_core::access::file_url_path(&uri) else {
+                continue;
+            };
+
+            // 拖进来的是文件夹就跳过，免得发一份读不出来的文件
+            if !path.is_file() {
+                continue;
+            }
+
+            self.send_picked_file(&peer, path);
+        }
     }
 
     /* ---------- 图片消息 ---------- */
@@ -1484,12 +1567,12 @@ impl State {
             }
 
             if pending.len() >= IMAGE_MAX_COUNT {
-                self.set_notice("一次最多发送 10 张图片");
+                self.set_notice(raven_core::i18n::tr(self.lang.get()).notice_image_limit);
                 return;
             }
 
             if file.data.len() as u64 > IMAGE_MAX_BYTES {
-                self.set_notice("图片超过 3MB，发送失败");
+                self.set_notice(raven_core::i18n::tr(self.lang.get()).notice_image_too_big);
                 continue;
             }
 
@@ -1502,7 +1585,7 @@ impl State {
 
         for uri in uris {
             if pending.len() >= IMAGE_MAX_COUNT {
-                self.set_notice("一次最多发送 10 张图片");
+                self.set_notice(raven_core::i18n::tr(self.lang.get()).notice_image_limit);
                 return;
             }
 
@@ -1520,7 +1603,7 @@ impl State {
                 .unwrap_or(true);
 
             if too_big {
-                self.set_notice("图片超过 3MB，发送失败");
+                self.set_notice(raven_core::i18n::tr(self.lang.get()).notice_image_too_big);
                 continue;
             }
 
@@ -1604,7 +1687,7 @@ impl State {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "图片".to_owned());
+            .unwrap_or_else(|| raven_core::i18n::tr(self.lang.get()).fallback_image.to_owned());
 
         let mut line = self.outgoing_line(name, None);
         line.img = Some(path.clone());
@@ -1799,12 +1882,13 @@ impl State {
                     done(LineStatus::Failed);
                 }
                 Some(path) => {
-                    let status = match raven_core::transfer::send_file(&ip, port, &from, &from_id, &path)
-                    {
+                    let status =
+                        match raven_core::transfer::send_file(&ip, port, &from, &from_id, &mid, &path)
+                        {
                         Ok(raven_core::transfer::FileResult::Delivered) => LineStatus::Sent,
                         Ok(raven_core::transfer::FileResult::Declined) => {
                             log::info!("{ip}:{port} 拒收了文件");
-                            LineStatus::Failed
+                            LineStatus::Rejected
                         }
                         Ok(raven_core::transfer::FileResult::Timeout) => {
                             log::warn!("{ip}:{port} 一直没点接收，放弃");
@@ -1851,7 +1935,7 @@ impl State {
                     }
 
                     let status = {
-                        match raven_core::transfer::send_text(&ip, port, &from, &from_id, &payload)
+                        match raven_core::transfer::send_text(&ip, port, &from, &from_id, &mid, &payload)
                         {
                             Ok(()) => LineStatus::Sent,
                             Err(err) => {
@@ -1937,6 +2021,184 @@ impl State {
         self.conv_tick.set(self.conv_tick.get_untracked().wrapping_add(1));
     }
 
+    /// 在本地记录里按行号找一行（连同所属联系人）
+    fn find_line(&self, line_id: u64) -> Option<(String, ChatLine)> {
+        let history = self.history.borrow();
+
+        history.iter().find_map(|(device_id, lines)| {
+            lines
+                .iter()
+                .find(|line| line.id == line_id)
+                .map(|line| (device_id.clone(), line.clone()))
+        })
+    }
+
+    /// 收到对方的撤回通知：把那条消息清空，只留一行「撤回了一条消息」
+    ///
+    /// 撤回请求在协议里只带消息编号，所以接收端得自己把关：
+    /// 编号必须是这个联系人自己发的（`mid` = `{发送方设备号}-{行号}`），
+    /// 且消息还在 3 分钟撤回时限内，避免伪造一条撤回通知把整段聊天记录清掉。
+    fn apply_recall(&self, device_id: &str, mid: &str) {
+        if mid.is_empty() || device_id.is_empty() {
+            return;
+        }
+
+        if !mid.starts_with(&format!("{device_id}-")) {
+            log::warn!("撤回通知与发送方不匹配，忽略：{mid}");
+            return;
+        }
+
+        let target = {
+            let mut history = self.history.borrow_mut();
+
+            history.get_mut(device_id).and_then(|lines| {
+                lines
+                    .iter_mut()
+                    .find(|line| {
+                        !line.outgoing
+                            && !line.recalled
+                            && line.mid == mid
+                            // 接收端也守时限：太旧的消息一律不认撤回
+                            && line.at.elapsed() <= RECALL_WINDOW
+                    })
+                    .map(|line| {
+                        // 撤回后本机不该还留着原文
+                        line.recalled = true;
+                        line.text.clear();
+                        line.file = None;
+                        line.img = None;
+                        line.clone()
+                    })
+            })
+        };
+
+        let Some(line) = target else {
+            return;
+        };
+
+        self.persist_line(device_id, &line);
+
+        if self.active.get_untracked().as_deref() == Some(device_id) {
+            self.show_lines(device_id);
+        }
+
+        self.conv_tick
+            .set(self.conv_tick.get_untracked().wrapping_add(1));
+    }
+
+    /// 撤回：本机换成灰色提示，同时通知对方一起删（3 分钟内才允许）
+    pub fn recall_line(&self, line_id: u64) {
+        let Some((device_id, line)) = self.find_line(line_id) else {
+            return;
+        };
+
+        if !line.outgoing || line.recalled || line.at.elapsed() > RECALL_WINDOW {
+            return;
+        }
+
+        {
+            let mut history = self.history.borrow_mut();
+
+            if let Some(lines) = history.get_mut(&device_id) {
+                if let Some(target) = lines.iter_mut().find(|line| line.id == line_id) {
+                    target.recalled = true;
+                }
+            }
+        }
+
+        let recalled = self
+            .history
+            .borrow()
+            .get(&device_id)
+            .and_then(|lines| lines.iter().find(|line| line.id == line_id).cloned());
+
+        let Some(recalled) = recalled else {
+            return;
+        };
+
+        self.persist_line(&device_id, &recalled);
+
+        if self.active.get_untracked().as_deref() == Some(device_id.as_str()) {
+            self.show_lines(&device_id);
+        }
+
+        self.conv_tick
+            .set(self.conv_tick.get_untracked().wrapping_add(1));
+
+        // 网页设备收不到撤回通知，只能本机撤回
+        if recalled.mid.is_empty() {
+            return;
+        }
+
+        let Some(peer) = self.peer_by_id(&device_id) else {
+            return;
+        };
+
+        if peer.platform.is_web() || peer.ip.is_empty() {
+            return;
+        }
+
+        let port = if peer.port == 0 {
+            raven_core::transfer::PORT
+        } else {
+            peer.port
+        };
+        let ip = peer.ip.clone();
+        let from = self.name.get_untracked();
+        let from_id = self.settings.borrow().device_id.clone();
+        let mid = recalled.mid.clone();
+
+        std::thread::spawn(move || {
+            if let Err(err) = raven_core::transfer::send_recall(&ip, port, &from, &from_id, &mid) {
+                log::warn!("撤回通知发送失败：{err}");
+            }
+        });
+    }
+
+    /// 删除：只从本机记录里删掉这一行，对方不受影响
+    pub fn delete_line(&self, line_id: u64) {
+        let Some((device_id, _)) = self.find_line(line_id) else {
+            return;
+        };
+
+        {
+            let mut history = self.history.borrow_mut();
+
+            if let Some(lines) = history.get_mut(&device_id) {
+                lines.retain(|line| line.id != line_id);
+            }
+        }
+
+        if let Some(db) = self.chats_db.as_ref() {
+            db.delete(&[line_id as i64]);
+        }
+
+        self.line_refs.borrow_mut().remove(&line_id);
+
+        if self.active.get_untracked().as_deref() == Some(device_id.as_str()) {
+            self.show_lines(&device_id);
+        }
+
+        self.conv_tick
+            .set(self.conv_tick.get_untracked().wrapping_add(1));
+    }
+
+    /// 「重新编辑」：把撤回的文本回填到输入框，方便直接再发一次
+    pub fn reedit_line(&self, line_id: u64) {
+        let Some((_, line)) = self.find_line(line_id) else {
+            return;
+        };
+
+        if line.text.is_empty() {
+            return;
+        }
+
+        self.draft.replace(line.text);
+        self.rebuild_key.set(self.rebuild_key.get() + 1);
+        self.clear_tick
+            .set(self.clear_tick.get_untracked().wrapping_add(1));
+    }
+
     /// 领一个行号：重启后从库里最大 id 继续
     fn next_line_id(&self) -> u64 {
         let id = self.line_seq.get();
@@ -1970,6 +2232,7 @@ impl State {
             reply_id: line.reply.as_ref().map(|reply| reply.id as i64),
             reply_text: line.reply.as_ref().map(|reply| reply.text.clone()),
             viewed_at: line.viewed_at,
+            recalled: line.recalled,
         };
 
         if let Err(err) = db.insert(&stored) {
@@ -1986,7 +2249,15 @@ impl State {
 
     /// 面板打开时把未读清零；闪烁也跟着停
     pub fn mark_inbox_seen(&self) {
-        self.seen.set(self.received.get_untracked().len());
+        // 与 refresh_inbox 的口径一致：撤回通知不算未读
+        let messages = self
+            .received
+            .get_untracked()
+            .iter()
+            .filter(|item| item.kind != raven_core::transfer::Kind::Recall)
+            .count();
+
+        self.seen.set(messages);
         self.unread.set(0);
         self.flash.set(false);
     }
@@ -2106,7 +2377,7 @@ impl State {
                     .unwrap_or(false);
 
                 if too_big {
-                    self.set_notice("图片超过 3MB，发送失败");
+                    self.set_notice(raven_core::i18n::tr(self.lang.get()).notice_image_too_big);
                     continue;
                 }
 
@@ -2117,7 +2388,7 @@ impl State {
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| "文件".to_owned());
+                .unwrap_or_else(|| raven_core::i18n::tr(self.lang.get()).fallback_file.to_owned());
             let line = self.outgoing_line(name.clone(), Some((name, path.clone())));
             let mid = line.mid.clone();
             let line_id = line.id;
@@ -2301,10 +2572,10 @@ impl State {
             self.save();
         }
     }
-    /// 消息行显示用的联系人名；手机来源固定叫「手机」。
+    /// 消息行显示用的联系人名；手机来源用当前语言的「手机」。
     pub fn resolve_name(&self, id: &str) -> String {
         if id == "phone" {
-            return "手机".to_owned();
+            return raven_core::i18n::tr(self.lang.get()).fallback_phone.to_owned();
         }
 
         if let Some(peer) = self
@@ -2350,7 +2621,7 @@ impl State {
 
         let mut rows = {
             let history = self.history.borrow();
-            conv_rows(&history, &unread)
+            conv_rows(&history, &unread, self.lang.get())
         };
 
         let devices: HashMap<String, Device> = self
@@ -2528,12 +2799,18 @@ pub struct ConvRow {
 }
 
 /// 最新一条消息的会话摘要
-fn preview_of(line: &ChatLine) -> String {
+fn preview_of(line: &ChatLine, lang: Lang) -> String {
+    let t = raven_core::i18n::tr(lang);
+
+    if line.recalled {
+        return t.preview_recalled.to_owned();
+    }
+
     let one_line = |text: &str| text.lines().collect::<Vec<_>>().join(" ");
 
     match (&line.file, &line.img) {
-        (Some(_), _) => format!("[文件] {}", one_line(&line.text)),
-        (_, Some(_)) => "[图片]".to_owned(),
+        (Some(_), _) => t.preview_file_tag.replace("{}", &one_line(&line.text)),
+        (_, Some(_)) => t.preview_image_tag.to_owned(),
         _ => one_line(&line.text),
     }
 }
@@ -2543,6 +2820,7 @@ fn preview_of(line: &ChatLine) -> String {
 pub(crate) fn conv_rows(
     history: &HashMap<String, Vec<ChatLine>>,
     unread: &HashMap<String, u32>,
+    lang: Lang,
 ) -> Vec<ConvRow> {
     let mut rows: Vec<ConvRow> = history
         .iter()
@@ -2555,7 +2833,7 @@ pub(crate) fn conv_rows(
                 avatar: 0,
                 platform: Platform::Windows,
                 online: false,
-                preview: preview_of(last),
+                preview: preview_of(last, lang),
                 at: last.at,
                 unread: unread.get(id).copied().unwrap_or(0),
             })
@@ -2661,6 +2939,7 @@ fn status_code(status: LineStatus) -> i32 {
         LineStatus::Sending => 0,
         LineStatus::Sent => 1,
         LineStatus::Failed => 2,
+        LineStatus::Rejected => 3,
     }
 }
 
@@ -2707,6 +2986,7 @@ fn load_history(rows: Vec<StoredMessage>) -> (HashMap<String, Vec<ChatLine>>, u6
         let status = match row.status {
             1 => LineStatus::Sent,
             2 => LineStatus::Failed,
+            3 => LineStatus::Rejected,
             _ => LineStatus::Failed,
         };
 
@@ -2734,6 +3014,7 @@ fn load_history(rows: Vec<StoredMessage>) -> (HashMap<String, Vec<ChatLine>>, u6
                     _ => None,
                 },
                 viewed_at: row.viewed_at,
+                recalled: row.recalled,
             });
     }
 
@@ -2788,6 +3069,7 @@ mod tests {
                 img: None,
                 reply: None,
                 viewed_at: 0,
+                recalled: false,
             }],
         );
         history.insert(
@@ -2804,6 +3086,7 @@ mod tests {
                     img: None,
                     reply: None,
                     viewed_at: 0,
+                    recalled: false,
                 },
                 ChatLine {
                     outgoing: false,
@@ -2816,6 +3099,7 @@ mod tests {
                     img: None,
                     reply: None,
                     viewed_at: 0,
+                    recalled: false,
                 },
             ],
         );
@@ -2823,7 +3107,7 @@ mod tests {
         let mut unread = HashMap::new();
         unread.insert("b".to_owned(), 3u32);
 
-        let rows = conv_rows(&history, &unread);
+        let rows = conv_rows(&history, &unread, Lang::ZhHans);
 
         // 每个联系人一条会话，按各自最新一条消息倒序（不论谁发给谁）
         assert_eq!(rows.len(), 2);
@@ -2852,6 +3136,7 @@ mod tests {
                 img: None,
                 reply: None,
                 viewed_at: 0,
+                recalled: false,
             }],
         );
 
@@ -2870,6 +3155,26 @@ mod tests {
             ids,
             vec!["online", "fav-offline", "recent-offline", "never-offline"]
         );
+    }
+
+    #[test]
+    fn recalled_line_hides_its_content_in_the_list() {
+        let line = ChatLine {
+            outgoing: false,
+            text: "不想留着的原文".to_owned(),
+            at: Instant::now(),
+            id: 0,
+            status: LineStatus::Sent,
+            mid: "dev-1".to_owned(),
+            file: None,
+            img: None,
+            reply: None,
+            viewed_at: 0,
+            recalled: true,
+        };
+
+        // 会话列表只剩占位文案，原文不再露出
+        assert_eq!(preview_of(&line, Lang::ZhHans), "撤回了一条消息");
     }
 
     #[test]

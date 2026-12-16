@@ -3,9 +3,11 @@
 
 use std::path::PathBuf;
 
+use raven_core::i18n::{tr, Lang};
+
 /// 弹出系统文件选择框；取消返回 `None`
 #[cfg(target_os = "windows")]
-pub fn pick_file() -> Option<PathBuf> {
+pub fn pick_file(lang: Lang) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
 
     use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OPENFILENAMEW};
@@ -16,7 +18,9 @@ pub fn pick_file() -> Option<PathBuf> {
 
     let mut buffer = [0u16; 1024];
     // 过滤器是「说明\0模式\0」重复，最后再来一个 \0
-    let mut filter: Vec<u16> = "所有文件\0*.*\0\0".encode_utf16().collect();
+    let mut filter: Vec<u16> = format!("{}\0*.*\0\0", tr(lang).picker_all_files)
+        .encode_utf16()
+        .collect();
 
     let mut ofn = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
@@ -46,7 +50,7 @@ pub fn pick_file() -> Option<PathBuf> {
 
 /// NSOpenPanel 只能在主线程跑；调用方在 macOS 上经 `run_on_main_thread` 调过来。
 #[cfg(target_os = "macos")]
-pub fn pick_file() -> Option<PathBuf> {
+pub fn pick_file(_lang: Lang) -> Option<PathBuf> {
     use nsh_platform_macos::objc2::{
         msg_send, rc::Retained, runtime::AnyClass, runtime::AnyObject,
     };
@@ -77,11 +81,11 @@ pub fn pick_file() -> Option<PathBuf> {
 /// 调用方经 `run_on_main_thread` 进来，嵌套循环期间 GTK 事件照常转。
 /// `run()` 会阻塞所在线程，所以绝不能在 GTK 主线程之外调用。
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-pub fn pick_file() -> Option<PathBuf> {
+pub fn pick_file(lang: Lang) -> Option<PathBuf> {
     use gtk4::prelude::*;
 
     let dialog = gtk4::FileChooserNative::builder()
-        .title("选择要发送的文件")
+        .title(tr(lang).picker_title)
         .action(gtk4::FileChooserAction::Open)
         .select_multiple(false)
         .build();
@@ -115,6 +119,6 @@ pub fn pick_file() -> Option<PathBuf> {
     target_os = "macos",
     all(target_os = "linux", not(target_env = "ohos"))
 )))]
-pub fn pick_file() -> Option<PathBuf> {
+pub fn pick_file(_lang: Lang) -> Option<PathBuf> {
     None
 }

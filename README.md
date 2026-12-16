@@ -1,6 +1,10 @@
 # RavenChat
 
-P2P file & message transfer for your local network — no server, no account, no cloud relay. Devices on the same LAN discover each other automatically.
+Chat and send files between **your own devices on your own network** — built around three ideas:
+
+- **Intranet-only** — everything happens inside your LAN. Devices find each other and talk directly: no relay, no cloud, no third-party server in the middle.
+- **No sign-up, ever** — no registration, no email, no phone number, no invite code, no subscription. Download it, run it, start chatting.
+- **Your data is yours** — messages, contacts and received files stay on your own disk (the chat database is encrypted there). Nothing is uploaded anywhere, and there is no telemetry.
 
 **Runs on** Windows · macOS (Apple Silicon) · Linux and HarmonyOS, and chats with phones and tablets through a browser page (scan the QR code, nothing to install). Every client speaks the same protocol, so Windows ↔ macOS ↔ Linux ↔ HarmonyOS ↔ phone browser all interoperate on one LAN.
 
@@ -20,21 +24,27 @@ P2P file & message transfer for your local network — no server, no account, no
 - **Text, images, files** — plus quoted replies, clickable links and self-destructing messages (30 minutes to 24 hours).
 - **Real encryption** — X25519 key agreement with AES-256-GCM for message payloads; the local chat database is encrypted on disk too.
 - **Desktop pet** — click the pet and your contacts fan out around it; drag a file onto an avatar to send it straight to that device. Four skins included.
-- **17 UI languages** — follow the system locale, change it in settings, or force it with `--lang=`.
+- **19 UI languages** — follow the system locale, change it in settings, or force it with `--lang=`.
 
 ### Screenshots
 
 Chat list on the left, contacts (nearby devices) on the right — a green dot means the device is online, with its LAN address shown under the name.
 
+![Chat conversation view](docs/images/chat-view.png)
+
+Open a conversation to reply, quote, delete (local only) or recall a message (within 3 minutes, synced to the peer). The green tick on your own bubbles means the other side received it.
+
 ![QR code page](docs/images/qr.png)
 
 The QR code encodes `http://<your LAN IP>:39281/m`; point your phone camera at it to open the mobile page.
 
+![RavenChat running in a phone browser](docs/images/phone.png)
+
+The same conversation on a phone — no app to install, the browser page speaks the same protocol and encryption as the desktop builds.
+
 ### Desktop pet & quick actions
 
 Click the pet once and the reachable contacts fan out in a ring around it. Drag files from Explorer / Finder onto one avatar — the avatar lights up green while you hover — and release to send. If you drop a file anywhere on the pet instead, the ring opens by itself so you can pick the target.
-
-![Contacts fanned out around the pet](docs/images/ring.png)
 
 ![A file being dragged onto a contact avatar](docs/images/drop.png)
 
@@ -121,9 +131,11 @@ flowchart LR
 
 ### Languages
 
-**17** UI languages, following the system locale by default; switch in settings or pass `--lang=en`:
+**19** UI languages, following the system locale by default; switch in settings or pass `--lang=en`:
 
-简体中文 · 繁體中文 · English · 日本語 · 한국어 · Español · Português · Français · Deutsch · Italiano · Русский · Türkçe · Tiếng Việt · Bahasa Indonesia · العربية · हिन्दी · ไทย
+简体中文 · 繁體中文 · English · 日本語 · 한국어 · Español · Português · Français · Deutsch · Italiano · Русский · Türkçe · Tiếng Việt · Bahasa Indonesia · Bahasa Melayu · العربية · हिन्दी · ไทย · Polski
+
+Language tags for `--lang=`: `zh-Hans` `zh-Hant` `en` `ja` `ko` `es` `pt` `fr` `de` `it` `ru` `tr` `vi` `id` `ms` `ar` `hi` `th` `pl`.
 
 ### Platforms & downloads
 
@@ -184,7 +196,11 @@ Releases published before this license change were distributed under MIT and rem
 
 ## 中文
 
-同一局域网里的点对点文件与消息互传 —— 不需要服务器、不需要账号、不经过云端中继。设备会自动互相发现。
+只在你自己的内网里，和自己的设备聊天、互传文件 —— 三条原则：
+
+- **内网通讯**：一切都在你自己的局域网里完成。设备自动互相发现、点对点直连，没有中继、不上云、不经过任何第三方服务器。
+- **永远无需注册**：不要账号、不要邮箱、不要手机号、不要邀请码、不订阅。下载、运行、直接开聊。
+- **数据是你的**：消息、联系人、收到的文件都只落在你自己的磁盘上（会话库还是加密落盘的）。不上传、不埋点、不存副本。
 
 **支持的系统与设备端**：Windows · macOS（Apple Silicon）· Linux · HarmonyOS 客户端，以及手机 / 平板上的浏览器网页版（扫码打开，免安装 App）。这几类设备端跑的是同一套协议，同一局域网内 Windows ↔ macOS ↔ Linux ↔ 鸿蒙 ↔ 手机浏览器都能互相聊天、互发文件。
 
@@ -196,21 +212,27 @@ Releases published before this license change were distributed under MIT and rem
 - **消息与文件**：文字、图片、文件、引用回复、可点击链接，以及 30 分钟 ~ 24 小时的阅后即焚。
 - **密码学加密**：X25519 密钥协商 + AES-256-GCM 加密消息正文，本地会话库同样加密落盘。
 - **桌宠陪伴**：桌面上一只小宠物，单击展开联系人环形，把文件拖到某个联系人的头像上就发给他；内置 4 种皮肤。
-- **17 种界面语言**：跟随系统自动选择，也可在设置里手改或用 `--lang=` 指定。
+- **19 种界面语言**：跟随系统自动选择，也可在设置里手改或用 `--lang=` 指定。
 
 ### 界面
 
 左图是会话列表，右图是联系人（附近设备）——带绿点的设备当前在线，头像下方显示其局域网地址。
 
+![聊天会话视图](docs/images/chat-view.png)
+
+点开会话即可回复、引用、删除（仅本机）或撤回消息（3 分钟内，并同步到对端）；自己发出的气泡带绿勾表示对端已收到。
+
 ![二维码页](docs/images/qr.png)
 
 二维码内容为 `http://<本机局域网 IP>:39281/m`，手机相机扫一下就能打开手机版页面。
 
+![手机浏览器里的 RavenChat](docs/images/phone.png)
+
+同一个会话在手机上的样子——免安装 App，网页版与桌面端走同一套协议与加密。
+
 ### 桌宠与便捷操作
 
 单击桌宠，能联系到的设备就绕着它排成一圈。把资源管理器 / 访达里的文件拖到某个头像上——悬停时该头像会亮起绿色描边——松手即发送。直接把文件丢在宠物本体上，环形会自动展开，再由你挑一个接收对象。
-
-![单击宠物，联系人环绕展开](docs/images/ring.png)
 
 ![拖文件到联系人头像上（悬停高亮）](docs/images/drop.png)
 
@@ -297,9 +319,11 @@ flowchart LR
 
 ### 多语言
 
-内置 **17 种**界面语言，默认跟随系统，也可在设置里切换或用命令行参数指定（`--lang=zh-Hans`）：
+内置 **19 种**界面语言，默认跟随系统，也可在设置里切换或用命令行参数指定（`--lang=zh-Hans`）：
 
-简体中文 · 繁體中文 · English · 日本語 · 한국어 · Español · Português · Français · Deutsch · Italiano · Русский · Türkçe · Tiếng Việt · Bahasa Indonesia · العربية · हिन्दी · ไทย
+简体中文 · 繁體中文 · English · 日本語 · 한국어 · Español · Português · Français · Deutsch · Italiano · Русский · Türkçe · Tiếng Việt · Bahasa Indonesia · Bahasa Melayu · العربية · हिन्दी · ไทย · Polski
+
+语言标签：`zh-Hans` `zh-Hant` `en` `ja` `ko` `es` `pt` `fr` `de` `it` `ru` `tr` `vi` `id` `ms` `ar` `hi` `th` `pl`。
 
 ### 平台与下载
 

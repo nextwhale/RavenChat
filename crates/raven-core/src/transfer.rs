@@ -28,6 +28,8 @@ const OFFER_TTL: Duration = Duration::from_secs(600);
 pub enum Kind {
     Text,
     File,
+    /// 撤回通知：`text` 里放被撤回消息的 mid，接收方据此把消息换成系统提示
+    Recall,
 }
 
 /// 收到的一条东西
@@ -38,7 +40,9 @@ pub struct Item {
     pub from: String,
     /// 发送方的 device_id；手机端没有，为空串
     pub from_id: String,
-    /// 文字内容，或收到的文件名
+    /// 发送方给这条消息的编号，撤回时指向它；旧版发送方没有，为空串
+    pub mid: String,
+    /// 文字内容，或收到的文件名（撤回通知里是被撤回消息的 mid）
     pub text: String,
     /// 落盘路径（文字为 None）
     pub path: Option<PathBuf>,
@@ -114,6 +118,8 @@ pub struct MirrorPeer {
     pub ip: String,
     pub port: u16,
     pub online: bool,
+    /// 已收藏（与桌面端 contacts 表同一份状态）
+    pub fav: bool,
 }
 
 /// 发现表的只读镜像；`serve` 只读它，界面线程负责刷新
@@ -138,6 +144,10 @@ pub struct CryptoKeys {
     pub pk: String,
 }
 
+/// 网页端点星切换收藏：落盘并返回切换后的状态（true = 已收藏）。
+/// 桌面端主数据库打不开时返回 None，网页端落到失败提示
+pub type FavToggle = std::sync::Arc<dyn Fn(&str, &str) -> Option<bool> + Send + Sync>;
+
 /// 在 `port` 上收东西；`download_dir` 是文件落盘目录。
 /// `keys` 是本机 X25519 密钥对：桌面 E2E 解密与网页设备加密下发都用它
 pub fn serve(
@@ -150,6 +160,7 @@ pub fn serve(
     keys: Option<CryptoKeys>,
     host_id: String,
     pk_by_id: PkLookup,
+    fav_toggle: FavToggle,
 ) -> std::io::Result<Server> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
 
@@ -180,6 +191,7 @@ pub fn serve(
                         let host_id = host_id.clone();
                         let pk_by_id = Arc::clone(&pk_by_id);
                         let pk_cache = Arc::clone(&pk_cache);
+                        let fav_toggle = Arc::clone(&fav_toggle);
 
                         std::thread::spawn(move || {
                             if let Err(err) = stream.set_read_timeout(Some(Duration::from_secs(10))) {
@@ -195,7 +207,7 @@ pub fn serve(
 
                             handle(
                                 stream, request, peer, inbox, offers, web, mirror, dir, keys,
-                                host_id, pk_by_id, pk_cache,
+                                host_id, pk_by_id, pk_cache, fav_toggle,
                             )
                         });
                     }
@@ -223,6 +235,7 @@ fn handle(
     host_id: String,
     pk_by_id: PkLookup,
     pk_cache: PkCache,
+    fav_toggle: FavToggle,
 ) {
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => respond(&mut stream, 302, "text/plain; charset=utf-8", b"", Some("/m")),
@@ -304,7 +317,34 @@ fn handle(
                     kind: Kind::Text,
                     from,
                     from_id: request.query("id").unwrap_or_default(),
+                    mid: request.query("mid").unwrap_or_default(),
                     text,
+                    path: None,
+                    at: Instant::now(),
+                },
+            );
+            respond(&mut stream, 200, "application/json", br#"{"ok":true}"#, None);
+        }
+        ("POST", "/api/recall") => {
+            let mid = request.query("mid").unwrap_or_default();
+            let from_id = request.query("id").unwrap_or_default();
+
+            // 撤回只认「发送方 + 消息编号」这一对：编号空、或者编号前缀不是
+            // 这个发送方的设备号，都直接拒掉，别让匿名请求清掉别人的记录
+            if mid.is_empty() || from_id.is_empty() || !mid.starts_with(&format!("{from_id}-")) {
+                respond(&mut stream, 400, "application/json", br#"{"ok":false}"#, None);
+                return;
+            }
+
+            // 只投递一条撤回通知，接收方按 mid 找到自己的记录并清空内容
+            push(
+                &inbox,
+                Item {
+                    kind: Kind::Recall,
+                    from: request.query("from").unwrap_or_else(|| "对方".to_owned()),
+                    from_id,
+                    mid: mid.clone(),
+                    text: mid,
                     path: None,
                     at: Instant::now(),
                 },
@@ -390,6 +430,7 @@ fn handle(
                     kind: Kind::File,
                     from: request.query("from").unwrap_or_else(|| "手机".to_owned()),
                     from_id: request.query("id").unwrap_or_default(),
+                    mid: request.query("mid").unwrap_or_default(),
                     text: name,
                     path: Some(path),
                     at: Instant::now(),
@@ -496,15 +537,52 @@ fn handle(
                 .iter()
                 .map(|p| {
                     format!(
-                        r#"{{"id":"{}","name":"{}","platform":"{}","online":{}}}"#,
+                        r#"{{"id":"{}","name":"{}","platform":"{}","online":{},"fav":{}}}"#,
                         json_escape(&p.id),
                         json_escape(&p.name),
                         json_escape(&p.platform),
-                        p.online
+                        p.online,
+                        p.fav
                     )
                 })
                 .collect();
             let body = format!(r#"{{"ok":true,"peers":[{}]}}"#, items.join(","));
+
+            respond(&mut stream, 200, "application/json", body.as_bytes(), None);
+        }
+        // H5 收藏联系人：和桌面端同一份 contacts 表，点星即落盘
+        ("POST", "/api/fav") => {
+            let to = request.query("to").unwrap_or_default();
+
+            if to.is_empty() {
+                respond(&mut stream, 400, "application/json", br#"{"ok":false}"#, None);
+                return;
+            }
+
+            // 名字优先用页面带来的（离线联系人也能显示），缺了从镜像补
+            let mut name = request.query("name").unwrap_or_default();
+
+            if name.is_empty() {
+                name = mirror
+                    .lock()
+                    .ok()
+                    .and_then(|list| list.iter().find(|p| p.id == to).map(|p| p.name.clone()))
+                    .unwrap_or_default();
+            }
+
+            let Some(fav) = (fav_toggle)(&to, &name) else {
+                respond(&mut stream, 500, "application/json", br#"{"ok":false}"#, None);
+                return;
+            };
+
+            // 镜像同步一份，网页下一次 /api/peers 也拿到一致状态
+            if let Ok(mut list) = mirror.lock() {
+                for p in list.iter_mut().filter(|p| p.id == to) {
+                    p.fav = fav;
+                }
+            }
+
+            let body = format!(r#"{{"ok":true,"fav":{fav}}}"#);
 
             respond(&mut stream, 200, "application/json", body.as_bytes(), None);
         }
@@ -548,7 +626,7 @@ fn handle(
                 Some(peer) => {
                     let port = if peer.port == 0 { PORT } else { peer.port };
 
-                    send_text(&peer.ip, port, &from, &from_id, &text).is_ok()
+                    send_text(&peer.ip, port, &from, &from_id, &mid, &text).is_ok()
                 }
                 // 镜像里没有：多半是同一宿主上的另一台网页设备，直接暂存
                 None => {
@@ -906,14 +984,40 @@ fn fetch_pk(ip: std::net::IpAddr) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
-pub fn send_text(addr: &str, port: u16, from: &str, from_id: &str, text: &str) -> std::io::Result<()> {
+pub fn send_text(
+    addr: &str,
+    port: u16,
+    from: &str,
+    from_id: &str,
+    mid: &str,
+    text: &str,
+) -> std::io::Result<()> {
     // 不再随消息带公钥：会话开始时接收端按 from_id 从发现表/握手端点解析一次并缓存
     let request = format!(
-        "POST /api/text?from={}&id={} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/text?from={}&id={}&mid={} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         percent_encode(from),
         percent_encode(from_id),
+        percent_encode(mid),
         text.len(),
         text
+    );
+
+    post(addr, port, request.as_bytes())
+}
+
+/// 撤回通知：请接收方把 `mid` 对应的消息清掉，只留一行「撤回了一条消息」
+pub fn send_recall(
+    addr: &str,
+    port: u16,
+    from: &str,
+    from_id: &str,
+    mid: &str,
+) -> std::io::Result<()> {
+    let request = format!(
+        "POST /api/recall?from={}&id={}&mid={} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        percent_encode(from),
+        percent_encode(from_id),
+        percent_encode(mid),
     );
 
     post(addr, port, request.as_bytes())
@@ -970,6 +1074,7 @@ pub fn send_file(
     port: u16,
     from: &str,
     from_id: &str,
+    mid: &str,
     path: &Path,
 ) -> std::io::Result<FileResult> {
     let bytes = std::fs::read(path)?;
@@ -1014,10 +1119,11 @@ pub fn send_file(
     }
 
     let mut request = format!(
-        "POST /api/file?name={}&from={}&id={}&token={} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /api/file?name={}&from={}&id={}&mid={}&token={} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         percent_encode(&name),
         percent_encode(from),
         percent_encode(from_id),
+        percent_encode(mid),
         percent_encode(&token),
         bytes.len()
     )
@@ -1141,10 +1247,21 @@ fn percent_decode(value: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
 
+    // 全程按字节处理：文件名可能是任意 UTF-8（Windows 上还有非 ASCII 字符），
+    // 按字符下标切 `%XX` 万一落在多字节字符中间会 panic
+    fn nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
-                out.push(byte);
+            if let (Some(hi), Some(lo)) = (nibble(bytes[index + 1]), nibble(bytes[index + 2])) {
+                out.push(hi * 16 + lo);
                 index += 3;
                 continue;
             }
@@ -1197,6 +1314,52 @@ mod tests {
     }
 
     #[test]
+    fn percent_decode_keeps_utf8_filenames() {
+        // 文件名在 Windows 上带中文/emoji 也要原样还原
+        assert_eq!(percent_decode("%E6%8A%A5%E5%91%8A.pdf"), "报告.pdf");
+        assert_eq!(percent_decode("报告%20v2.pdf"), "报告 v2.pdf");
+        // 坏转义（不完整、非十六进制、多字节字符紧跟 %）不该 panic
+        assert_eq!(percent_decode("%4"), "%4");
+        assert_eq!(percent_decode("100%中文%.txt"), "100%中文%.txt");
+    }
+
+    #[test]
+    fn recall_requires_matching_sender_and_mid() {
+        let port = free_port();
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = inbox();
+        let _server = serve(
+            Arc::clone(&inbox),
+            offers(),
+            WebHub::new(),
+            mirror(),
+            dir.path().join("downloads"),
+            port,
+            None,
+            "dev-host".to_owned(),
+            Arc::new(|_: &str| None::<String>),
+            no_fav(),
+        )
+        .unwrap();
+
+        // 编号前缀和发送方对不上：拒收，不进收件箱，避免伪造撤回清空记录
+        let forged = "POST /api/recall?from=%E5%AF%B9%E6%96%B9&id=dev-evil&mid=dev1-7 HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let reply = exchange("127.0.0.1", port, forged.as_bytes()).unwrap();
+
+        assert!(reply.contains("400"), "{reply}");
+        assert!(inbox.lock().unwrap().is_empty());
+
+        send_recall("127.0.0.1", port, "晓伟", "dev1", "dev1-7").unwrap();
+
+        let items = inbox.lock().unwrap().clone();
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].kind, Kind::Recall);
+        assert_eq!(items[0].from_id, "dev1");
+        assert_eq!(items[0].text, "dev1-7");
+    }
+
+    #[test]
     fn json_field_reads_our_own_replies() {
         let body = "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"id\":\"1a2b\"}";
 
@@ -1233,6 +1396,10 @@ mod tests {
         assert_eq!(offer_state(&offers, "t1"), "missing");
     }
 
+    fn no_fav() -> FavToggle {
+        Arc::new(|_, _| None)
+    }
+
     fn free_port() -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.local_addr().unwrap().port()
@@ -1255,6 +1422,7 @@ mod tests {
             None,
             "dev-host".to_owned(),
             Arc::new(|_: &str| None::<String>),
+            no_fav(),
         )
         .unwrap();
 
@@ -1263,7 +1431,7 @@ mod tests {
         std::fs::write(&source, b"hello").unwrap();
 
         let sender = std::thread::spawn(move || {
-            send_file("127.0.0.1", port, "晓伟", "dev1", &source)
+            send_file("127.0.0.1", port, "晓伟", "dev1", "dev1-1", &source)
         });
 
         let mut id = None;
@@ -1315,6 +1483,7 @@ mod tests {
             None,
             "dev-host".to_owned(),
             Arc::new(|_: &str| None::<String>),
+            no_fav(),
         )
         .unwrap();
 
@@ -1359,6 +1528,7 @@ mod tests {
                     ip: "127.0.0.1".into(),
                     port,
                     online: true,
+                    fav: false,
                 },
                 MirrorPeer {
                     id: "web-x".into(),
@@ -1367,6 +1537,7 @@ mod tests {
                     ip: String::new(),
                     port: 0,
                     online: true,
+                    fav: false,
                 },
             ],
         );
@@ -1380,6 +1551,7 @@ mod tests {
             None,
             "dev-host".to_owned(),
             Arc::new(|_: &str| None::<String>),
+            Arc::new(|id, _name| Some(id == "dev-1")),
         )
         .unwrap();
 
@@ -1393,6 +1565,23 @@ mod tests {
         assert!(reply.contains("\"ok\":true"));
         assert!(reply.contains("客厅台式"));
         assert!(reply.contains("web-mobile"));
+        assert!(reply.contains("\"fav\":false"));
+
+        // 网页端点星：回调落盘，镜像与 /api/peers 同步
+        let fav = "POST /api/fav?to=dev-1&name=%E5%AE%A2%E5%8E%85%E5%8F%B0%E5%BC%8F HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let reply = exchange("127.0.0.1", port, fav.as_bytes()).unwrap();
+
+        assert!(reply.contains("\"ok\":true"), "{reply}");
+        assert!(reply.contains("\"fav\":true"), "{reply}");
+
+        let reply = exchange(
+            "127.0.0.1",
+            port,
+            b"GET /api/peers HTTP/1.1\r\nHost: x\r\n\r\n",
+        )
+        .unwrap();
+
+        assert!(reply.contains("\"fav\":true"), "{reply}");
 
         // 转发到网页设备：进宿主暂存箱，手机轮询能取到
         let relay = "POST /api/relay?to=web-x&from=%E5%AE%A2%E5%8E%85&id=dev-1 HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 6\r\nConnection: close\r\n\r\n你好";
@@ -1444,13 +1633,14 @@ mod tests {
             }),
             "dev-b".to_owned(),
             lookup,
+            no_fav(),
         )
         .unwrap();
 
         // 发送方用自己的私钥 + 对方公钥派生密钥，封出密文；消息本身不带公钥
         let key = crate::crypto::shared_key(&sk_sender, &pk_receiver).unwrap();
         let sealed = crate::crypto::seal(&key, "悄悄话").unwrap();
-        send_text("127.0.0.1", port, "甲", "dev-a", &sealed).unwrap();
+        send_text("127.0.0.1", port, "甲", "dev-a", "dev-a-1", &sealed).unwrap();
 
         for _ in 0..100 {
             let items = inbox.lock().unwrap();
@@ -1487,12 +1677,13 @@ mod tests {
             }),
             "dev-b".to_owned(),
             Arc::new(|_: &str| None::<String>),
+            no_fav(),
         )
         .unwrap();
 
         // 用一把没人认识的密钥封密文，且发现表里查不到发送方公钥
         let sealed = crate::crypto::seal(&[9u8; 32], "秘密").unwrap();
-        send_text("127.0.0.1", port, "甲", "dev-x", &sealed).unwrap();
+        send_text("127.0.0.1", port, "甲", "dev-x", "dev-x-1", &sealed).unwrap();
 
         for _ in 0..100 {
             let items = inbox.lock().unwrap();
@@ -1541,6 +1732,7 @@ mod tests {
             }),
             "dev-b".to_owned(),
             Arc::new(|_: &str| None::<String>),
+            no_fav(),
         )
         .unwrap();
 

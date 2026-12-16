@@ -88,9 +88,11 @@ fn title_bar(s: &Rc<State>) -> impl IntoElement {
                 .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_string()))
                 .unwrap_or_default();
 
-            text(format!(
-                "{} · 图片预览",
-                crate::panel::ellipsize_by(&name, 380.0)
+            let t = raven_core::i18n::tr(name_state.lang.get());
+
+            text(t.image_view_title.replace(
+                "{}",
+                &crate::panel::ellipsize_by(&name, 380.0),
             ))
                 .flex_1()
                 .truncate()
@@ -118,7 +120,7 @@ fn picture(s: &Rc<State>) -> AnyElement {
         return view()
             .py(px(theme::PAD))
             .child(
-                text("这张图片读不出来")
+                text(raven_core::i18n::tr(s.lang.get()).image_broken)
                     .text_size(px(theme::FS_SMALL))
                     .text_color(|| theme::muted()),
             )

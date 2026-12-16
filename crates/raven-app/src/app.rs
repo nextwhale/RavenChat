@@ -53,7 +53,7 @@ pub fn Root() -> impl IntoElement {
                     32,
                     crate::logo::raster(32, dim, unread > 0),
                 ))
-                .tooltip("渡鸦 · 内网互传")
+                .tooltip(t.app_tooltip)
                 .menu([
                     MenuItem::new(t.tray_qr).on_select(move || {
                         scan_state.page.set(crate::state::Page::Qr);
@@ -664,13 +664,19 @@ fn scene_of(s: &Rc<State>) -> Scene {
             None
         },
         bubble: if unread > 0 { bubble_for(s) } else { None },
+        lang: s.lang.get_untracked(),
     }
 }
 
 /// 最新一条未读消息的摘要：发送人 + 一行内容
 fn bubble_for(s: &Rc<State>) -> Option<Bubble> {
     let items = s.received.get_untracked();
-    let item = items.first()?;
+    // 撤回通知只是控制消息，不拿来当气泡内容
+    let item = items
+        .iter()
+        .find(|item| item.kind != raven_core::transfer::Kind::Recall)?;
+
+    let t = raven_core::i18n::tr(s.lang.get());
 
     let body = match item.kind {
         raven_core::transfer::Kind::Text => item.text.clone(),
@@ -678,11 +684,12 @@ fn bubble_for(s: &Rc<State>) -> Option<Bubble> {
             let path = item.path.clone().unwrap_or_default();
 
             if raven_core::settings::is_image_path(&path) {
-                "[图片]".to_owned()
+                t.preview_image_tag.to_owned()
             } else {
-                format!("[文件] {}", item.text)
+                t.preview_file_tag.replace("{}", &item.text)
             }
         }
+        raven_core::transfer::Kind::Recall => return None,
     };
 
     Some(Bubble {
