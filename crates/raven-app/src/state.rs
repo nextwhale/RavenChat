@@ -275,6 +275,8 @@ pub struct State {
     drag_files: RefCell<Option<Vec<std::path::PathBuf>>>,
     /// 拖拽时环形展示的联系人（下标与头像一一对应，松手按它取目标）
     drag_peers: RefCell<Vec<Device>>,
+    /// 系统文件选择框正开着：它抢走键盘焦点不算「点到别处」，面板别跟着收起
+    pub file_picking: Cell<bool>,
 }
 
 impl State {
@@ -628,6 +630,7 @@ impl State {
             pending_acks,
             drag_files: RefCell::new(None),
             drag_peers: RefCell::new(Vec::new()),
+            file_picking: Cell::new(false),
         }
     }
 
@@ -1427,35 +1430,37 @@ impl State {
     /// 选一个文件发过去
     pub fn send_file(&self) {
         let Some(peer) = self.active_peer() else {
+            log::info!("点上传：当前会话没有对应设备，忽略");
             return;
         };
 
-        // AppKit 的 NSOpenPanel 只能在主线程弹，macOS 上异步拿路径再回来发；
-        // Linux 的 GTK 对话框同样只能主线程弹（嵌套主循环内等响应）。
-        #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
-        {
-            let state = crate::state::state();
-            let lang = self.lang.get();
-            nsh_core::element::spawn(async move {
-                let picked = nsh_core::element::run_on_main_thread(move || {
-                    crate::platform::picker::pick_file(lang)
-                })
-                .await;
+        // 对话框交给 NSH：三端都用系统原生选择框，且是**异步回调**，不占线程。
+        // 自己弹 `NSOpenPanel runModal` 有两处坑：它把 AppKit 主线程整个卡在模态
+        // 循环里（桌宠与面板都不再重绘），而聊天窗口是 `WindowLevel::Floating`
+        // （app.rs:254），普通层级的模态面板被压在它下面——看起来就是「点了没反应」。
+        let state = crate::state::state();
+        let lang = state.lang.get_untracked();
+        state.file_picking.set(true);
+        nsh_core::element::spawn(async move {
+            let picked =
+                nsh_core::element::pick_paths(nsh_core::file_dialog::OpenDialog::files()).await;
+            state.file_picking.set(false);
 
-                if let Ok(Some(path)) = picked {
-                    state.send_picked_file(&peer, path);
+            match picked {
+                Ok(Some(paths)) => {
+                    log::info!("选择了 {} 个文件", paths.len());
+
+                    for path in paths {
+                        state.send_picked_file(&peer, path);
+                    }
                 }
-            });
-            return;
-        }
-
-        #[cfg(not(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos")))))]
-        {
-            let Some(path) = crate::platform::picker::pick_file(self.lang.get()) else {
-                return;
-            };
-            self.send_picked_file(&peer, path);
-        }
+                Ok(None) => log::info!("文件选择框被取消"),
+                Err(err) => {
+                    log::warn!("文件选择框没弹出来：{err}");
+                    state.set_notice(raven_core::i18n::tr(lang).notice_picker_failed);
+                }
+            }
+        });
     }
 
     fn send_picked_file(&self, peer: &Device, path: std::path::PathBuf) {
@@ -2582,6 +2587,7 @@ impl State {
         self.pinned.set(pinned);
         self.settings.borrow_mut().panel_pinned = pinned;
         self.dirty.set(true);
+        self.sync_panel_escape();
 
         if !pinned && crate::platform::foreground_is_other_process() {
             log::info!("取消钉住且前台已切走，收起面板");
@@ -2591,6 +2597,18 @@ impl State {
                 panel.hide();
             }
         }
+    }
+
+    /// NSH 的 Popup 默认「Escape 关窗」，那条路径在平台层直接 dismiss，
+    /// 不经过我们的失焦判断——钉住了照样一键没。所以把钉住状态同步成窗口属性。
+    pub fn sync_panel_escape(&self) {
+        let Some(panel) = self.panel.borrow().clone() else {
+            return;
+        };
+
+        let mut attrs = nsh_core::desktop::WindowAttributes::default();
+        attrs.close_on_escape = Some(!self.pinned.get_untracked());
+        panel.set(attrs);
     }
 
     pub fn set_skin(&self, skin: Skin) {

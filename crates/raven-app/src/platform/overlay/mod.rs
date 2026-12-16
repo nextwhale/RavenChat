@@ -74,3 +74,14 @@ pub fn poll() -> Vec<Event> {
 pub fn set_visible(visible: bool) {
     backend::set_visible(visible);
 }
+
+/// 左键在自有窗口之外完成了一次点击（按下与抬起都在外面，且没拖拽）。
+///
+/// 只有 macOS 需要：后台 App 的窗口在 AppKit 眼里从来不是 key window，
+/// 失焦事件收不到，「点外面收起」只能自己采样全局鼠标。
+/// `rects` 是面板等自有窗口的逻辑矩形（左上原点）；`shown` 是面板这次出现的时刻，
+/// 比它更早的按下（点托盘把面板叫出来的那一下）不算点了外面。
+#[cfg(target_os = "macos")]
+pub fn outside_click(rects: &[(f32, f32, f32, f32)], shown: std::time::Instant) -> bool {
+    mac::outside_click(rects, shown)
+}
