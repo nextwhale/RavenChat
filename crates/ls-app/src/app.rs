@@ -217,6 +217,11 @@ fn toggle_panel(s: &Rc<State>, anchor: Option<Bounds<Points>>) {
                     return;
                 }
 
+                // 系统文件选择框抢焦点：选完还要回到这个聊天窗口，别收
+                if blur_state.file_picking.get() {
+                    return;
+                }
+
                 // 刚弹出来时系统会把焦点丢回原来的窗口，这种失焦不算数
                 if blur_state
                     .shown_at

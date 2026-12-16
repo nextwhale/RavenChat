@@ -196,7 +196,7 @@ define_class!(
     ) -> NSDragOperation {
         LOCAL.with(|cell| cell.borrow_mut().drop_active = true);
         // 高亮当前悬停的头像；鼠标在宠物中心（非头像）时也不取消拖动
-        let hover = drag_hit(sender);
+        let hover = drag_hit(self, sender);
         LOCAL.with(|cell| cell.borrow_mut().drag_hover = hover);
         NSDragOperation::Copy
     }
@@ -218,7 +218,7 @@ define_class!(
 
     #[unsafe(method(performDragOperation:))]
     fn perform_drag(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-        let index = drag_hit(sender);
+        let index = drag_hit(self, sender);
         log::info!("拖放松手：命中头像 {index:?}");
         LOCAL.with(|cell| {
             let mut local = cell.borrow_mut();
@@ -609,15 +609,16 @@ fn paths_from_drag(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Vec<std::path
         .collect()
 }
 
-/// 拖放点落在环形第几个头像上（窗口本地逻辑点）。
-fn drag_hit(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Option<usize> {
+/// 拖放点落在环形第几个头像上（视图本地逻辑点）。
+fn drag_hit(view: &PetView, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Option<usize> {
     let state = shared();
     let ring = state.scene.ring.as_ref()?;
-    let location = sender.draggingLocation();
 
-    // self.isFlipped()=true，draggingLocation 已是窗口左上原点的**逻辑点**；
-    // 环形布局（avatar_center）同样是逻辑点，不能再除 scale，否则 Retina 上命中全偏
-    let _ = state.scale;
+    // `draggingLocation` 是**窗口基座标**（左下原点），不是翻转视图的坐标；
+    // 不转换的话 y 会按窗口高度镜像，悬停高亮与落点都会打到头像之外。
+    // convertPoint:fromView:nil 以窗口基座标为源，换成本视图的左上原点逻辑点；
+    // 环形布局（avatar_center）同样是逻辑点，不能再除 scale。
+    let location = view.convertPoint_fromView(sender.draggingLocation(), None);
     paint::avatar_hit(ring.peers.len(), location.x as f32, location.y as f32)
 }
 
