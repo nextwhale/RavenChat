@@ -3,7 +3,7 @@
 //! 手机端 H5 还没开始做（计划里的阶段 7），所以二维码先指向约定的
 //! `http://<局域网 IP>:<端口>/m`；页面接上以后扫码即可直接打开。
 
-use ls_core::naming;
+use raven_core::naming;
 use nsh_core::element::desktop::displays;
 use nsh_core::element::ImageSrc;
 use nsh_core::geometry::{px, size};

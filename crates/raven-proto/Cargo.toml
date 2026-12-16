@@ -1,5 +1,5 @@
 [package]
-name = "ls-proto"
+name = "raven-proto"
 description = "渡鸦协议层：纯数据结构，无 IO、无 UI"
 version.workspace = true
 edition.workspace = true

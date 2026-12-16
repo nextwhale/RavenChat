@@ -43,7 +43,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       - name: 发布构建
-        run: cargo build --release -p ls-app
+        run: cargo build --release -p raven-app
       # 产物按产品名 + 版本 + 平台命名，版本取 tag（v0.0.1 → 0.0.1），
       # 免得每次发版还要回来改 workflow
       - name: 重命名产物

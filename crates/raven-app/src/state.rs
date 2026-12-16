@@ -8,13 +8,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ls_core::chatdb::{ChatDb, StoredMessage};
-use ls_core::contacts::ChatContact;
-use ls_core::i18n::Lang;
-use ls_core::maindb::MainDb;
-use ls_core::settings::Settings;
-use ls_core::transfer::{MirrorPeer, PeerMirror};
-use ls_core::webpeers::WebHub;
+use raven_core::chatdb::{ChatDb, StoredMessage};
+use raven_core::contacts::ChatContact;
+use raven_core::i18n::Lang;
+use raven_core::maindb::MainDb;
+use raven_core::settings::Settings;
+use raven_core::transfer::{MirrorPeer, PeerMirror};
+use raven_core::webpeers::WebHub;
 use nsh_core::element::desktop::WindowRef;
 use nsh_core::prelude::*;
 
@@ -151,7 +151,7 @@ pub struct State {
     /// 我的内置头像编号（0 = 昵称首字符）
     pub avatar: Signal<u8>,
     pub peers: Signal<Vec<Device>>,
-    pub favorites: Signal<Vec<ls_core::contacts::Contact>>,
+    pub favorites: Signal<Vec<raven_core::contacts::Contact>>,
     /// 发过消息的联系人（持久化）：离线时也要出现在列表里，压灰显示
     pub chat_contacts: Signal<Vec<ChatContact>>,
     /// 每个联系人的阅后即焚时效（分钟）：0 = 关闭
@@ -203,15 +203,15 @@ pub struct State {
     /// 输入框里还没提交的昵称：逐字输入时不写设置、不广播信号
     name_draft: RefCell<Option<String>>,
     /// 局域网发现（UDP 广播）；端口被占时为 None，界面只显示空列表
-    discovery: Option<ls_core::discovery::Discovery>,
+    discovery: Option<raven_core::discovery::Discovery>,
     /// 收件箱：手机/别的设备发来的文字与文件（后台线程写）
-    inbox: ls_core::transfer::Inbox,
+    inbox: raven_core::transfer::Inbox,
     /// 界面上的收件列表（最新在前）
-    pub received: Signal<Vec<ls_core::transfer::Item>>,
+    pub received: Signal<Vec<raven_core::transfer::Item>>,
     /// 待确认的文件提议（传输线程写，界面读）
-    offers: ls_core::transfer::Offers,
+    offers: raven_core::transfer::Offers,
     /// 界面上的待确认列表
-    pub pending: Signal<Vec<ls_core::transfer::Offer>>,
+    pub pending: Signal<Vec<raven_core::transfer::Offer>>,
     /// 文件接收提示窗口句柄
     pub offer_window: RefCell<Option<WindowRef>>,
     /// 已经看过的条数，用来算未读
@@ -220,7 +220,7 @@ pub struct State {
     /// 会话列表靠读它建立订阅，收发消息才会刷新列表
     conv_tick: Signal<u32>,
     /// 手机端/传输服务句柄：只为了 drop 时停线程
-    _web: Option<ls_core::transfer::Server>,
+    _web: Option<raven_core::transfer::Server>,
     /// 每个联系人的会话记录
     history: RefCell<HashMap<String, Vec<ChatLine>>>,
     /// 会话输入框的暂存文本：逐字输入不重绘，发送后才清空
@@ -276,7 +276,7 @@ impl State {
 
         // 旧版 JSON 数据一次性导入（表里有数据就跳过）
         if let Some(db) = main_db.as_ref() {
-            db.import_legacy_json(&ls_core::settings::app_dir());
+            db.import_legacy_json(&raven_core::settings::app_dir());
         }
 
         let mut settings = main_db
@@ -286,7 +286,7 @@ impl State {
 
         // 端到端加密密钥对：首次启动生成，之后一直用同一对
         if settings.crypto_sk.is_empty() || settings.crypto_pk.is_empty() {
-            let (sk, pk) = ls_core::crypto::keypair();
+            let (sk, pk) = raven_core::crypto::keypair();
             settings.crypto_sk = sk;
             settings.crypto_pk = pk;
 
@@ -298,8 +298,8 @@ impl State {
         // 收件目录标准化：~/Downloads/RavenChat/received（两平台一致）。
         // 旧版默认是 下载目录/轻传、下载目录/LightSend 或 下载目录/Raven（无 received 子目录），
         // 设置迁到新目录，旧目录里的散文件也搬过去；用户自定义过的目录不动
-        let std_dir = ls_core::settings::default_download_dir();
-        let legacy_dirs = ls_core::settings::legacy_download_dirs();
+        let std_dir = raven_core::settings::default_download_dir();
+        let legacy_dirs = raven_core::settings::legacy_download_dirs();
         let named_legacy = settings
             .download_dir
             .file_name()
@@ -389,11 +389,11 @@ impl State {
             .find_map(|arg| arg.strip_prefix("--skin=").map(Skin::from_key))
             .unwrap_or_else(|| Skin::from_key(&settings.pet_skin));
 
-        let discovery = ls_core::discovery::Discovery::start(
+        let discovery = raven_core::discovery::Discovery::start(
             &settings.device_id,
             &settings.device_name,
             platform_key(),
-            ls_core::transfer::PORT,
+            raven_core::transfer::PORT,
             settings.accepting,
             &settings.crypto_pk,
             settings.avatar_id,
@@ -403,11 +403,11 @@ impl State {
         .ok();
 
         // 手机扫码就是打这个端口，没起来等于二维码点开是空白
-        let inbox = ls_core::transfer::inbox();
-        let offers = ls_core::transfer::offers();
-        let peer_mirror = ls_core::transfer::mirror();
+        let inbox = raven_core::transfer::inbox();
+        let offers = raven_core::transfer::offers();
+        let peer_mirror = raven_core::transfer::mirror();
         // 会话公钥解析：接收密文时按发送方 id 从发现表取公钥；缺了由接收端向发送方现拉
-        let pk_lookup: ls_core::transfer::PkLookup = {
+        let pk_lookup: raven_core::transfer::PkLookup = {
             let discovery = discovery.clone();
 
             std::sync::Arc::new(move |id: &str| {
@@ -415,15 +415,15 @@ impl State {
             })
         };
 
-        let web = ls_core::transfer::serve(
+        let web = raven_core::transfer::serve(
             Arc::clone(&inbox),
             Arc::clone(&offers),
             web_hub.clone(),
             peer_mirror.clone(),
             settings.download_dir.clone(),
-            ls_core::transfer::PORT,
+            raven_core::transfer::PORT,
             // 本机密钥对：桌面 E2E 解密 + 网页设备加密下发共用
-            (!settings.crypto_sk.is_empty()).then(|| ls_core::transfer::CryptoKeys {
+            (!settings.crypto_sk.is_empty()).then(|| raven_core::transfer::CryptoKeys {
                 sk: settings.crypto_sk.clone(),
                 pk: settings.crypto_pk.clone(),
             }),
@@ -433,8 +433,8 @@ impl State {
         .map_err(|err| log::warn!("传输服务没起来（{err}），手机扫码会连不上"))
         .ok();
 
-        if let Some(ip) = ls_core::naming::local_ipv4() {
-            log::info!("手机端入口：http://{ip}:{}/m", ls_core::transfer::PORT);
+        if let Some(ip) = raven_core::naming::local_ipv4() {
+            log::info!("手机端入口：http://{ip}:{}/m", raven_core::transfer::PORT);
         }
 
         let send_results: Arc<std::sync::Mutex<HashMap<u64, LineStatus>>> =
@@ -448,7 +448,7 @@ impl State {
             let results = Arc::clone(&send_results);
 
             std::thread::Builder::new()
-                .name("ls-ack".into())
+                .name("raven-ack".into())
                 .spawn(move || loop {
                     std::thread::sleep(ACK_POLL);
 
@@ -458,7 +458,7 @@ impl State {
                     };
 
                     for (line_id, mut ack) in entries {
-                        if ls_core::transfer::query_acked(&ack.ip, ack.port, &ack.web_id, ack.seq)
+                        if raven_core::transfer::query_acked(&ack.ip, ack.port, &ack.web_id, ack.seq)
                         {
                             if let Ok(mut map) = results.lock() {
                                 map.insert(line_id, LineStatus::Sent);
@@ -475,7 +475,7 @@ impl State {
 
                         if ack.attempts == 0 {
                             // 超时未达：同 id 补发一次，手机侧按 id 去重不会重复上屏
-                            match ls_core::transfer::send_text_web(
+                            match raven_core::transfer::send_text_web(
                                 &ack.ip,
                                 ack.port,
                                 &ack.web_id,
@@ -673,15 +673,15 @@ impl State {
                     id: settings.device_id.clone(),
                     name: settings.device_name.clone(),
                     platform: platform.to_owned(),
-                    ip: ls_core::naming::local_ipv4()
+                    ip: raven_core::naming::local_ipv4()
                         .map(|ip| ip.to_string())
                         .unwrap_or_default(),
-                    port: ls_core::transfer::PORT,
+                    port: raven_core::transfer::PORT,
                     online: true,
                 },
             );
         }
-        ls_core::transfer::set_mirror(&self.peer_mirror, mirror_list);
+        raven_core::transfer::set_mirror(&self.peer_mirror, mirror_list);
 
         if !same_peers(&self.peers.get_untracked(), &peers) {
             self.peers.set(peers);
@@ -722,8 +722,8 @@ impl State {
 
             // 图片文件：挪进 received 相邻的 cache/imgs，按图片消息上屏
             let img_path = match item.kind {
-                ls_core::transfer::Kind::File
-                    if ls_core::settings::is_image_path(&item.path.clone().unwrap_or_default()) =>
+                raven_core::transfer::Kind::File
+                    if raven_core::settings::is_image_path(&item.path.clone().unwrap_or_default()) =>
                 {
                     self.take_image_into_cache(item.path.clone().unwrap_or_default())
                 }
@@ -735,7 +735,7 @@ impl State {
                 ChatLine {
                     outgoing: false,
                     file: match (item.kind, img_path.is_none()) {
-                        (ls_core::transfer::Kind::File, true) => Some((
+                        (raven_core::transfer::Kind::File, true) => Some((
                             item.text.clone(),
                             item.path.clone().unwrap_or_default(),
                         )),
@@ -789,7 +789,7 @@ impl State {
 
     /// 把待确认的文件提议同步到界面；只在真变了的时候写
     pub fn refresh_offers(&self) {
-        let snapshot = ls_core::transfer::pending(&self.offers);
+        let snapshot = raven_core::transfer::pending(&self.offers);
 
         if same_offers(&self.pending.get_untracked(), &snapshot) {
             return;
@@ -800,13 +800,13 @@ impl State {
 
     /// 点「接收」：发送方轮询到后开始上传
     pub fn accept_offer(&self, id: &str) {
-        ls_core::transfer::decide(&self.offers, id, true);
+        raven_core::transfer::decide(&self.offers, id, true);
         self.refresh_offers();
     }
 
     /// 点「拒绝」：发送方放弃本次上传
     pub fn reject_offer(&self, id: &str) {
-        ls_core::transfer::decide(&self.offers, id, false);
+        raven_core::transfer::decide(&self.offers, id, false);
         self.refresh_offers();
     }
 
@@ -1130,7 +1130,7 @@ impl State {
 
     /// 本机网段：只读必选，广播+组播已覆盖，不进扫描名单
     pub fn own_subnets(&self) -> Vec<String> {
-        ls_core::netscan::own_segments()
+        raven_core::netscan::own_segments()
     }
 
     /// 已勾选的其他网段
@@ -1152,9 +1152,9 @@ impl State {
         let discovery = self.discovery.clone();
 
         std::thread::Builder::new()
-            .name("ls-probe".into())
+            .name("raven-probe".into())
             .spawn(move || {
-                let own = ls_core::netscan::own_segments();
+                let own = raven_core::netscan::own_segments();
                 let peer_ips = || {
                     discovery
                         .as_ref()
@@ -1163,7 +1163,7 @@ impl State {
                 };
                 let packet = || discovery.as_ref().and_then(|d| d.announce_packet());
 
-                let _ = tx.send(ls_core::netscan::probe_segments(&own, &peer_ips, &packet));
+                let _ = tx.send(raven_core::netscan::probe_segments(&own, &peer_ips, &packet));
             })
             .ok();
     }
@@ -1192,7 +1192,7 @@ impl State {
 
     /// 勾选/取消一个网段：落盘 + 扫描线程立即生效
     pub fn toggle_subnet(&self, segment: &str) {
-        if ls_core::netscan::parse_subnet(segment).is_none() {
+        if raven_core::netscan::parse_subnet(segment).is_none() {
             return;
         }
 
@@ -1357,7 +1357,7 @@ impl State {
 
     fn send_picked_file(&self, peer: &Device, path: std::path::PathBuf) {
         // 图片文件走图片消息（≤3MB），超限只提示不发送
-        if ls_core::settings::is_image_path(&path) {
+        if raven_core::settings::is_image_path(&path) {
             let too_big = std::fs::metadata(&path)
                 .map(|meta| meta.len() > IMAGE_MAX_BYTES)
                 .unwrap_or(false);
@@ -1388,7 +1388,7 @@ impl State {
 
     /// 图片消息的缓存目录：received 相邻的 cache/imgs
     fn image_cache_dir(&self) -> std::path::PathBuf {
-        ls_core::settings::image_cache_dir(&self.settings.borrow().download_dir)
+        raven_core::settings::image_cache_dir(&self.settings.borrow().download_dir)
     }
 
     /// 把收到的图片文件挪进 cache/imgs；挪不动就留在原地（原路径返回）
@@ -1511,7 +1511,7 @@ impl State {
                     .trim_start_matches("file://"),
             );
 
-            if !ls_core::settings::is_image_path(&path) {
+            if !raven_core::settings::is_image_path(&path) {
                 continue;
             }
 
@@ -1543,7 +1543,7 @@ impl State {
         let _ = std::fs::create_dir_all(&dir);
 
         // 剪贴板里的图常没有名字；按扩展名兜底成 image-<毫秒>.png
-        let ext = ls_core::settings::is_image_ext(name)
+        let ext = raven_core::settings::is_image_ext(name)
             .then(|| name.rsplit_once('.').unwrap().1.to_lowercase())
             .unwrap_or_else(|| "png".to_owned());
         let mut path;
@@ -1753,7 +1753,7 @@ impl State {
         mid: &str,
     ) {
         let port = if peer.port == 0 {
-            ls_core::transfer::PORT
+            raven_core::transfer::PORT
         } else {
             peer.port
         };
@@ -1772,8 +1772,8 @@ impl State {
             let sk = self.settings.borrow().crypto_sk.clone();
 
             if file.is_none() && !web && !peer_pk.is_empty() && !sk.is_empty() {
-                ls_core::crypto::shared_key(&sk, &peer_pk)
-                    .and_then(|key| ls_core::crypto::seal(&key, &text))
+                raven_core::crypto::shared_key(&sk, &peer_pk)
+                    .and_then(|key| raven_core::crypto::seal(&key, &text))
                     .unwrap_or_else(|| text.clone())
             } else {
                 text.clone()
@@ -1799,14 +1799,14 @@ impl State {
                     done(LineStatus::Failed);
                 }
                 Some(path) => {
-                    let status = match ls_core::transfer::send_file(&ip, port, &from, &from_id, &path)
+                    let status = match raven_core::transfer::send_file(&ip, port, &from, &from_id, &path)
                     {
-                        Ok(ls_core::transfer::FileResult::Delivered) => LineStatus::Sent,
-                        Ok(ls_core::transfer::FileResult::Declined) => {
+                        Ok(raven_core::transfer::FileResult::Delivered) => LineStatus::Sent,
+                        Ok(raven_core::transfer::FileResult::Declined) => {
                             log::info!("{ip}:{port} 拒收了文件");
                             LineStatus::Failed
                         }
-                        Ok(ls_core::transfer::FileResult::Timeout) => {
+                        Ok(raven_core::transfer::FileResult::Timeout) => {
                             log::warn!("{ip}:{port} 一直没点接收，放弃");
                             LineStatus::Failed
                         }
@@ -1820,7 +1820,7 @@ impl State {
                 None => {
                     if web {
                         // 进了宿主的暂存箱还不算送达，交给 ack 线程盯 acked 游标
-                        match ls_core::transfer::send_text_web(
+                        match raven_core::transfer::send_text_web(
                             &ip, port, &web_id, &mid, &from, &text,
                         ) {
                             Ok(seq) => {
@@ -1851,7 +1851,7 @@ impl State {
                     }
 
                     let status = {
-                        match ls_core::transfer::send_text(&ip, port, &from, &from_id, &payload)
+                        match raven_core::transfer::send_text(&ip, port, &from, &from_id, &payload)
                         {
                             Ok(()) => LineStatus::Sent,
                             Err(err) => {
@@ -2100,7 +2100,7 @@ impl State {
 
         for path in paths {
             // 拖入的图片按图片消息发（≤3MB），超限只提示
-            if ls_core::settings::is_image_path(&path) {
+            if raven_core::settings::is_image_path(&path) {
                 let too_big = std::fs::metadata(&path)
                     .map(|meta| meta.len() > IMAGE_MAX_BYTES)
                     .unwrap_or(false);
@@ -2200,10 +2200,10 @@ impl State {
 
     /// 按语言、设备号与本机 IP 生成的默认昵称
     pub fn auto_name(&self) -> String {
-        let ip = ls_core::naming::local_ipv4().unwrap_or(std::net::Ipv4Addr::LOCALHOST);
+        let ip = raven_core::naming::local_ipv4().unwrap_or(std::net::Ipv4Addr::LOCALHOST);
         let device_id = self.settings.borrow().device_id.clone();
 
-        ls_core::naming::generate(self.lang.get_untracked(), &device_id, ip)
+        raven_core::naming::generate(self.lang.get_untracked(), &device_id, ip)
     }
 
     /// 换头像：编号随下一轮广播出去，0 = 回到首字符头像
@@ -2221,12 +2221,12 @@ impl State {
 
     /// 本机局域网 IPv4；取不到就空串（资料页显示「—」）
     pub fn my_ipv4(&self) -> String {
-        ls_core::naming::local_ipv4().map(|ip| ip.to_string()).unwrap_or_default()
+        raven_core::naming::local_ipv4().map(|ip| ip.to_string()).unwrap_or_default()
     }
 
     /// 本机 IPv6；取不到就空串
     pub fn my_ipv6(&self) -> String {
-        ls_core::naming::local_ipv6().map(|ip| ip.to_string()).unwrap_or_default()
+        raven_core::naming::local_ipv6().map(|ip| ip.to_string()).unwrap_or_default()
     }
 
     pub fn set_dark(&self, dark: bool) {
@@ -2475,7 +2475,7 @@ fn same_peers(old: &[Device], new: &[Device]) -> bool {
 }
 
 /// 待确认列表对比：id/名字/大小/发送人变了才值得重绘
-fn same_offers(old: &[ls_core::transfer::Offer], new: &[ls_core::transfer::Offer]) -> bool {
+fn same_offers(old: &[raven_core::transfer::Offer], new: &[raven_core::transfer::Offer]) -> bool {
     old.len() == new.len()
         && old.iter().zip(new).all(|(old, new)| {
             old.id == new.id
@@ -2576,14 +2576,14 @@ pub(crate) fn last_contact_at(
         .and_then(|lines| lines.last().map(|line| line.at))
 }
 
-fn is_favorite(favorites: &[ls_core::contacts::Contact], id: &str) -> bool {
+fn is_favorite(favorites: &[raven_core::contacts::Contact], id: &str) -> bool {
     favorites.iter().any(|contact| contact.peer_id == id)
 }
 
 /// 在线 → 已收藏 → 聊过 → 最近联系 → 名字
 pub(crate) fn sort_contacts(
     mut devices: Vec<Device>,
-    favorites: &[ls_core::contacts::Contact],
+    favorites: &[raven_core::contacts::Contact],
     history: &HashMap<String, Vec<ChatLine>>,
 ) -> Vec<Device> {
     devices.sort_by(|a, b| {
@@ -2608,7 +2608,7 @@ pub(crate) fn sort_contacts(
 /// 收藏勾选与本地打字过滤；过滤只看名字/id，不碰消息记录
 pub(crate) fn filter_contacts(
     devices: Vec<Device>,
-    favorites: &[ls_core::contacts::Contact],
+    favorites: &[raven_core::contacts::Contact],
     only_favorites: bool,
     filter: &str,
 ) -> Vec<Device> {
@@ -2762,8 +2762,8 @@ mod tests {
         }
     }
 
-    fn contact(id: &str) -> ls_core::contacts::Contact {
-        ls_core::contacts::Contact {
+    fn contact(id: &str) -> raven_core::contacts::Contact {
+        raven_core::contacts::Contact {
             peer_id: id.to_owned(),
             name: id.to_owned(),
             favorited_at: 0,

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ls_proto::WebPeer;
+use raven_proto::WebPeer;
 
 /// 超过这个时间没心跳就认为手机页面已关闭
 pub const ALIVE: Duration = Duration::from_secs(20);

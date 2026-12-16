@@ -1,13 +1,13 @@
 [package]
-name = "ls-core"
+name = "raven-core"
 description = "渡鸦网络内核：发现、传输、信任、会话持久化"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-ls-proto = { path = "../ls-proto" }
-ls-web = { path = "../ls-web" }
+raven-proto = { path = "../raven-proto" }
+raven-web = { path = "../raven-web" }
 serde.workspace = true
 serde_json.workspace = true
 socket2 = { version = "0.6", features = ["all"] }

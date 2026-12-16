@@ -9,6 +9,6 @@
 #   rustup override set stable-x86_64-pc-windows-gnu
 # mac/linux 上 override 不存在时走各自默认工具链，别名同样可用。
 [alias]
-r = ["run", "-p", "ls-app"]
-b = ["build", "--release", "-p", "ls-app"]
-t = ["test", "-p", "ls-app", "-p", "ls-core"]
+r = ["run", "-p", "raven-app"]
+b = ["build", "--release", "-p", "raven-app"]
+t = ["test", "-p", "raven-app", "-p", "raven-core"]

@@ -1,5 +1,5 @@
 [package]
-name = "ls-app"
+name = "raven-app"
 description = "内网互传托盘工具（NSH 原生界面）"
 version.workspace = true
 edition = "2024"
@@ -15,7 +15,7 @@ path = "src/main.rs"
 path = "src/lib.rs"
 
 [dependencies]
-ls-core = { path = "../ls-core" }
+raven-core = { path = "../raven-core" }
 env_logger = "0.11"
 log = "0.4"
 qrcode = { version = "0.15.0", default-features = false, features = ["std"] }

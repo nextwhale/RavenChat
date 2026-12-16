@@ -81,7 +81,7 @@ fn start_pumps(s: &Rc<State>) {
     });
 }
 
-/// 鸿蒙沙箱里没有 `APPDATA`/`HOME`，`ls-core` 默认会把数据写进当前目录。
+/// 鸿蒙沙箱里没有 `APPDATA`/`HOME`，`raven-core` 默认会把数据写进当前目录。
 /// 启动时把 NSH 给应用的数据目录（`<filesDir>/nsh/<app id>`）递给它。
 fn init_data_dir() {
     static ONCE: std::sync::Once = std::sync::Once::new();

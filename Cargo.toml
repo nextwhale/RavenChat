@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/ls-proto",
-    "crates/ls-core",
-    "crates/ls-web",
-    "crates/ls-app",
+    "crates/raven-proto",
+    "crates/raven-core",
+    "crates/raven-web",
+    "crates/raven-app",
 ]
 
 [workspace.package]

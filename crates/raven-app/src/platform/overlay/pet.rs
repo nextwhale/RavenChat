@@ -51,14 +51,36 @@ const PADDLE_FILL: Rgba = (138, 90, 52, 89);
 const PADDLE_STICK: Rgba = (0xf4, 0xe7, 0xd3, 0xff);
 
 /* ---------- 渡鸦 ---------- */
-const RAVEN_TOP: Rgba = (0x3d, 0x44, 0x56, 0xff);
+/// 头顶与背部受光的一面
+const RAVEN_TOP: Rgba = (0x3c, 0x43, 0x5b, 0xff);
+/// 腹部与下缘的暗面
 const RAVEN_BOTTOM: Rgba = (0x1b, 0x1f, 0x2c, 0xff);
-const RAVEN_DEEP: Rgba = (0x14, 0x17, 0x22, 0xff);
-const RAVEN_BELLY: Rgba = (104, 114, 138, 198);
-const BEAK_AMBER: Rgba = (0xf5, 0x9e, 0x0b, 0xff);
-const BEAK_DARK: Rgba = (0xd9, 0x77, 0x06, 0xff);
-const BARK_LIGHT: Rgba = (0x8a, 0x6a, 0x44, 0xff);
-const BARK_DARK: Rgba = (0x4a, 0x33, 0x1e, 0xff);
+/// 最深的一层：尾羽、腿脚、羽毛分缝
+const RAVEN_DEEP: Rgba = (0x12, 0x15, 0x1f, 0xff);
+/// 收在身侧的翅膀（受光面亮、边缘暗）
+const RAVEN_WING: Rgba = (0x3a, 0x41, 0x56, 0xff);
+const RAVEN_WING_DEEP: Rgba = (0x23, 0x28, 0x37, 0xff);
+/// 翎羽亮边（轮廓、分缝、眉羽）
+const RIM_SOFT: Rgba = (0x5a, 0x63, 0x82, 0x96);
+const RIM_LINE: Rgba = (0x5a, 0x63, 0x82, 0xb4);
+const RIM_WING: Rgba = (0x5a, 0x63, 0x82, 0x70);
+/// 胸口的软光
+const RAVEN_BELLY: Rgba = (0x4a, 0x53, 0x70, 0x40);
+const EYE_INK: Rgba = (0x0c, 0x0f, 0x16, 0xff);
+/// 灰喙：上喙亮、下喙暗，接缝更深
+const BEAK_TOP: Rgba = (0xa8, 0xaf, 0xbe, 0xff);
+const BEAK_LOW: Rgba = (0x7a, 0x82, 0x93, 0xff);
+const BEAK_LINE: Rgba = (0x4d, 0x54, 0x62, 0xff);
+/// 树枝：主色 + 受光 + 阴影
+const BARK: Rgba = (0xa2, 0x6d, 0x38, 0xff);
+const BARK_LIGHT: Rgba = (0xd2, 0x9a, 0x58, 0xff);
+const BARK_DARK: Rgba = (0x5f, 0x3d, 0x1d, 0xff);
+/// 绿叶与叶背
+const LEAF: Rgba = (0x5c, 0xbf, 0x53, 0xff);
+const LEAF_DARK: Rgba = (0x3d, 0x8b, 0x2c, 0xff);
+/// 灰爪
+const FOOT: Rgba = (0x4d, 0x54, 0x67, 0xff);
+const CLAW: Rgba = (0x24, 0x28, 0x34, 0xff);
 
 /* ---------- 未读红点 ---------- */
 const BADGE: Rgba = (0xef, 0x44, 0x44, 0xff);
@@ -82,123 +104,215 @@ pub fn draw(pixmap: &mut Pixmap, skin: Skin, pose: &Pose, base: Transform) {
 /* ---------- 渡鸦 ---------- */
 
 fn raven(pixmap: &mut Pixmap, pose: &Pose, root: Transform) {
-    // 长尾羽：两片瘦长尖刀从胯部向左侧水平扫出，悬在枝上方（先画，身体盖住根部）
-    let tail = mul(root, rotate_about(34.0, 56.0, pose.tail));
+    // 尾羽：两片长羽从胯部向右下扫出，经过树枝时被枝干挡住（所以先画）
+    let tail = mul(root, rotate_about(58.0, 58.0, pose.tail));
     fill(
         pixmap,
         &curved(
-            (32.0, 50.0),
+            (56.0, 50.0),
             &[
-                [22.0, 52.0, 10.0, 57.0, 2.0, 65.0],
-                [3.0, 64.0, 1.0, 68.0, 5.0, 70.0],
-                [10.0, 67.0, 22.0, 60.0, 34.0, 56.0],
-            ],
-        ),
-        RAVEN_DEEP,
-        tail,
-    );
-    fill(
-        pixmap,
-        &curved(
-            (34.0, 57.0),
-            &[
-                [26.0, 59.0, 14.0, 63.0, 6.0, 71.0],
-                [8.0, 71.0, 6.0, 74.0, 10.0, 75.0],
-                [16.0, 71.0, 26.0, 65.0, 38.0, 61.0],
+                [67.0, 55.0, 84.0, 69.0, 93.5, 80.0],
+                [94.5, 84.0, 92.0, 88.0, 88.0, 87.0],
+                [79.0, 77.0, 67.0, 64.0, 61.0, 61.0],
             ],
         ),
         RAVEN_BOTTOM,
         tail,
     );
+    fill(
+        pixmap,
+        &curved(
+            (61.0, 55.0),
+            &[
+                [70.0, 60.0, 81.0, 69.0, 88.0, 78.0],
+                [88.5, 80.5, 85.0, 82.0, 82.0, 80.0],
+                [73.0, 71.0, 65.0, 63.0, 62.0, 59.5],
+            ],
+        ),
+        RAVEN_WING,
+        tail,
+    );
+    // 羽毛分缝：把整片尾羽读成两三根叠着的长羽
+    for (start, curve) in [
+        ((64.0, 57.0), [72.0, 62.0, 80.0, 69.0, 87.0, 76.0]),
+        ((66.0, 62.0), [73.0, 67.0, 79.0, 72.0, 84.0, 79.0]),
+    ] {
+        stroke(pixmap, &arc(start, &[curve]), 1.0, RAVEN_DEEP, tail);
+    }
 
-    // 树枝：横向粗枝 + 高光 + 左侧小分叉
-    stroke(pixmap, &line((4.0, 84.0), (92.0, 80.0)), 12.0, BARK_DARK, root);
-    stroke(pixmap, &line((10.0, 81.5), (86.0, 78.0)), 3.0, BARK_LIGHT, root);
-    stroke(pixmap, &line((20.0, 81.0), (8.0, 71.0)), 5.0, BARK_DARK, root);
+    // 树枝：左高右低的粗枝，右端露出断口、左端岔出一根小枝
+    stroke(pixmap, &line((5.0, 82.5), (88.0, 87.5)), 10.0, BARK_DARK, root);
+    stroke(pixmap, &line((5.0, 81.5), (87.0, 86.5)), 7.6, BARK, root);
+    stroke(pixmap, &line((8.0, 79.2), (84.0, 84.2)), 2.4, BARK_LIGHT, root);
+    fill(pixmap, &oval(87.0, 86.5, 2.6, 4.0), BARK_LIGHT, root);
+    fill(pixmap, &oval(87.0, 86.5, 1.2, 2.0), BARK_DARK, root);
 
-    // 腿爪：深色细腿抓在枝上
-    stroke(pixmap, &line((44.0, 68.0), (41.0, 78.0)), 2.6, RAVEN_DEEP, root);
-    stroke(pixmap, &line((52.0, 66.0), (55.0, 78.0)), 2.6, RAVEN_DEEP, root);
-    fill(pixmap, &oval(41.0, 78.5, 4.2, 2.3), RAVEN_DEEP, root);
-    fill(pixmap, &oval(55.0, 78.5, 4.2, 2.3), RAVEN_DEEP, root);
+    stroke(pixmap, &line((26.0, 82.0), (15.0, 70.0)), 4.2, BARK_DARK, root);
+    stroke(pixmap, &line((26.0, 81.0), (15.6, 70.6)), 2.2, BARK, root);
 
-    // 身体：瘦长斜梭形，胸在右上、胯在左下，整体压低重心
+    // 叶子：枝上两片朝左上，枝下两片垂着
+    for (cx, cy, rx, ry, angle, color) in [
+        (13.6, 66.0, 5.8, 2.9, -0.66, LEAF),
+        (21.0, 72.0, 5.2, 2.6, -0.34, LEAF_DARK),
+        (16.0, 88.5, 5.4, 2.7, 0.38, LEAF),
+        (26.0, 90.5, 4.6, 2.3, -0.20, LEAF_DARK),
+    ] {
+        fill(
+            pixmap,
+            &leaf(cx, cy, rx, ry),
+            color,
+            mul(root, rotate_about(cx, cy, angle)),
+        );
+    }
+
+    // 腿与爪：灰色细腿抓在枝面，脚趾分开扣住树皮
+    stroke(pixmap, &line((37.0, 66.0), (34.5, 79.0)), 3.0, FOOT, root);
+    stroke(pixmap, &line((50.0, 67.0), (53.0, 80.0)), 3.0, FOOT, root);
+
+    for (x0, y0, x1, y1) in [
+        (34.5, 79.0, 30.0, 82.6),
+        (34.5, 79.0, 33.8, 83.4),
+        (34.5, 79.0, 38.6, 82.0),
+        (53.0, 80.0, 48.5, 83.6),
+        (53.0, 80.0, 52.8, 84.4),
+        (53.0, 80.0, 57.6, 83.2),
+    ] {
+        stroke(pixmap, &line((x0, y0), (x1, y1)), 2.0, FOOT, root);
+        fill(pixmap, &circle(x1, y1, 1.0), CLAW, root);
+    }
+
+    // 身体：圆胖的梨形，胸压在左下、背拱在右上，屁股正好坐在枝上
     fill_gradient(
         pixmap,
         &curved(
-            (58.0, 47.0),
+            (42.0, 34.0),
             &[
-                [62.0, 52.0, 60.0, 61.0, 55.0, 67.0],
-                [49.0, 73.0, 40.0, 74.0, 33.0, 69.0],
-                [27.0, 66.0, 25.0, 58.0, 29.0, 52.0],
-                [33.0, 46.0, 42.0, 43.0, 50.0, 44.0],
-                [54.0, 44.5, 56.0, 45.5, 58.0, 47.0],
+                [55.0, 35.0, 62.5, 46.0, 62.5, 57.0],
+                [62.5, 67.0, 55.0, 75.5, 44.0, 76.5],
+                [33.0, 77.5, 22.0, 71.0, 20.5, 60.0],
+                [19.0, 48.0, 27.0, 35.0, 42.0, 34.0],
             ],
         ),
-        ((46.0, 44.0), (46.0, 76.0)),
+        ((42.0, 34.0), (42.0, 77.0)),
         (RAVEN_TOP, RAVEN_BOTTOM),
         root,
     );
 
-    // 腹羽：顺着身体走向的窄块，收小避免显软
-    fill(pixmap, &oval(43.0, 63.0, 6.5, 4.5), RAVEN_BELLY, root);
-
-    // 翅膀：贴体的尖刀形，随情绪微微扑动
+    // 胸口软光与背脊亮边：把圆鼓的体积感提出来
     fill(
         pixmap,
-        &curved(
-            (52.0, 49.0),
-            &[
-                [42.0, 53.0, 34.0, 61.0, 32.0, 71.0],
-                [38.0, 71.0, 46.0, 65.0, 52.0, 57.0],
-                [55.0, 53.0, 56.0, 50.0, 52.0, 49.0],
-            ],
-        ),
-        RAVEN_DEEP,
-        mul(root, rotate_about(50.0, 55.0, pose.ear * 0.5)),
+        &oval(31.0, 51.0, 7.5, 10.5),
+        RAVEN_BELLY,
+        mul(root, rotate_about(31.0, 51.0, -0.32)),
     );
-
-    // 脖子：粗短有力，从右肩拧向回头的头，不留细长空隙
-    fill(
+    stroke(
         pixmap,
-        &curved(
-            (53.0, 48.0),
-            &[
-                [59.0, 42.0, 60.0, 36.0, 58.0, 31.0],
-                [71.0, 34.0, 70.0, 44.0, 63.0, 52.0],
-            ],
-        ),
-        RAVEN_TOP,
+        &arc((21.5, 62.0), &[[18.5, 50.0, 25.0, 38.0, 38.0, 35.0]]),
+        2.4,
+        RIM_SOFT,
         root,
     );
 
-    // 头：小而利落，压低贴在脖子上，回头朝向镜头（朝右）
+    // 翅膀：收在身侧的一块羽片，亮边勾出轮廓，随情绪微微扑动
+    let wing = mul(root, rotate_about(45.0, 40.0, pose.ear * 0.5));
+    let wing_path = curved(
+        (44.0, 38.0),
+        &[
+            [54.0, 37.5, 61.0, 45.0, 61.0, 52.0],
+            [61.0, 59.5, 56.0, 65.0, 50.5, 64.0],
+            [44.5, 62.0, 40.0, 54.5, 40.5, 46.0],
+            [41.0, 41.0, 42.0, 38.0, 44.0, 38.0],
+        ],
+    );
+
     fill_gradient(
         pixmap,
-        &oval(64.0, 30.0, 8.5, 7.6),
-        ((64.0, 22.0), (64.0, 38.0)),
+        &wing_path,
+        ((44.0, 38.0), (50.0, 65.0)),
+        (RAVEN_WING, RAVEN_WING_DEEP),
+        wing,
+    );
+    stroke(pixmap, &wing_path, 0.8, RIM_WING, wing);
+
+    // 头：Q 版大圆头，压在身体右上方
+    fill_gradient(
+        pixmap,
+        &oval(45.0, 28.0, 15.0, 14.2),
+        ((45.0, 14.0), (45.0, 42.0)),
         (RAVEN_TOP, RAVEN_BOTTOM),
         root,
     );
 
-    // 眼睛：外高内低（朝喙侧下倾）的窄长怒目 + 小瞳仁瞪向镜头
-    let eye = squash(
-        mul(root, rotate_about(64.0, 31.0, 0.42)),
-        64.0,
-        31.0,
-        1.0 - pose.blink * 0.85,
+    // 呆毛：三撮从头顶支棱出来的短羽，根部压在头上
+    for tuft in [
+        [(36.0, 21.0), (42.0, 15.0), (33.5, 8.0)],
+        [(41.0, 14.5), (46.0, 11.5), (41.5, 3.0)],
+        [(46.0, 11.5), (50.5, 14.0), (50.0, 6.5)],
+    ] {
+        fill(
+            pixmap,
+            &triangle(tuft[0], tuft[1], tuft[2]),
+            RAVEN_TOP,
+            root,
+        );
+    }
+
+    // 喙：厚实的灰喙，上喙压住下喙、尖端朝右下微钩
+    fill(
+        pixmap,
+        &curved(
+            (56.0, 24.0),
+            &[
+                [66.0, 24.0, 73.0, 27.0, 76.0, 31.0],
+                [73.5, 32.5, 67.0, 31.0, 56.0, 31.5],
+            ],
+        ),
+        BEAK_TOP,
+        root,
     );
-    fill(pixmap, &oval(63.8, 31.2, 2.8, 1.4), SNOW, eye);
-    fill(pixmap, &circle(65.6, 31.4, 1.1), NIGHT, eye);
-    fill(pixmap, &circle(64.6, 30.5, 0.45), (255, 255, 255, 255), eye);
+    fill(
+        pixmap,
+        &curved(
+            (56.0, 31.5),
+            &[
+                [62.0, 32.0, 67.5, 32.8, 66.0, 34.5],
+                [61.0, 34.0, 57.5, 33.2, 56.0, 32.8],
+            ],
+        ),
+        BEAK_LOW,
+        root,
+    );
+    // 喙脊高光、上下喙接缝、鼻孔
+    stroke(
+        pixmap,
+        &arc((58.5, 25.2), &[[65.0, 25.6, 71.0, 28.0, 74.0, 31.2]]),
+        0.9,
+        (0xc6, 0xcd, 0xda, 0x88),
+        root,
+    );
+    stroke(
+        pixmap,
+        &arc((56.5, 31.5), &[[62.0, 32.1, 67.5, 33.0, 71.5, 32.8]]),
+        0.9,
+        BEAK_LINE,
+        root,
+    );
+    fill(pixmap, &circle(60.5, 26.6, 0.75), BEAK_LINE, root);
 
-    // 眉峰：粗重眉线斜压下来，最后盖住眼球上缘，压出怒视
-    stroke(pixmap, &line((55.5, 25.8), (71.5, 31.2)), 3.4, RAVEN_DEEP, root);
+    // 眼睛：圆眼 + 两点高光，眨眼时纵向压扁
+    let eye = squash(root, 50.0, 21.5, 1.0 - pose.blink * 0.9);
+    fill(pixmap, &circle(50.0, 21.5, 4.9), EYE_INK, eye);
+    fill(pixmap, &circle(48.3, 19.9, 1.45), SNOW, eye);
+    fill(pixmap, &circle(52.0, 23.4, 0.65), SNOW, eye);
 
-    // 喙：细长匕首微微下倾，尖端下钩、下喙分开，带凶气
-    fill(pixmap, &triangle((70.0, 27.5), (90.0, 32.5), (70.0, 34.5)), BEAK_AMBER, root);
-    fill(pixmap, &triangle((86.0, 31.5), (92.0, 35.0), (85.0, 34.5)), BEAK_DARK, root);
-    fill(pixmap, &triangle((70.0, 35.5), (83.0, 37.5), (70.0, 39.0)), BEAK_DARK, root);
+    // 眼上一道浅色眉羽，别让眼眶孤零零浮在头上
+    stroke(
+        pixmap,
+        &arc((38.5, 18.0), &[[44.0, 15.0, 50.5, 16.0, 55.0, 19.5]]),
+        1.4,
+        RIM_LINE,
+        root,
+    );
 }
 
 /* ---------- 袋鼠 ---------- */
@@ -592,6 +706,43 @@ fn triangle(a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> tiny_skia::Path {
     builder.close();
 
     builder.finish().expect("三角形路径必须非空")
+}
+
+/// 不闭合的曲线：画羽毛分缝、眉羽这类开放弧线
+fn arc(start: (f32, f32), curves: &[[f32; 6]]) -> tiny_skia::Path {
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.move_to(start.0, start.1);
+
+    for curve in curves {
+        builder.cubic_to(curve[0], curve[1], curve[2], curve[3], curve[4], curve[5]);
+    }
+
+    builder.finish().expect("弧线路径必须非空")
+}
+
+/// 两头尖的叶片：长度 2rx、最宽 2ry，中心在 (cx, cy)
+fn leaf(cx: f32, cy: f32, rx: f32, ry: f32) -> tiny_skia::Path {
+    curved(
+        (cx - rx, cy),
+        &[
+            [
+                cx - rx * 0.45,
+                cy - ry * 1.9,
+                cx + rx * 0.45,
+                cy - ry * 1.7,
+                cx + rx,
+                cy,
+            ],
+            [
+                cx + rx * 0.45,
+                cy + ry * 1.7,
+                cx - rx * 0.45,
+                cy + ry * 1.9,
+                cx - rx,
+                cy,
+            ],
+        ],
+    )
 }
 
 /// 眼睛：深色瞳孔 + 高光，眨眼时纵向压扁

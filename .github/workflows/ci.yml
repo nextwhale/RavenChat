@@ -28,7 +28,7 @@ jobs:
       - name: 测试
         run: cargo test --workspace
       - name: 发布构建
-        run: cargo build --release -p ls-app
+        run: cargo build --release -p raven-app
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
@@ -54,7 +54,7 @@ jobs:
       - name: 测试
         run: cargo test --workspace
       - name: 发布构建
-        run: cargo build --release -p ls-app
+        run: cargo build --release -p raven-app
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
@@ -79,7 +79,7 @@ jobs:
       - name: 测试
         run: cargo test --workspace
       - name: 发布构建
-        run: cargo build --release -p ls-app
+        run: cargo build --release -p raven-app
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:

@@ -25,6 +25,67 @@ const VIEW: f32 = 24.0;
 /// 超采样倍数：位图先按双倍尺寸画，显示时再缩，边缘才不毛
 const SUPERSAMPLE: f32 = 2.0;
 
+/// 路径指令：图钉字形轮廓与 tiny-skia 之间的最小中间层
+enum Seg {
+    Move(f32, f32),
+    Line(f32, f32),
+    Quad(f32, f32, f32, f32),
+    Close,
+}
+
+/// Segoe MDL2 Assets 里 `Pinned`（U+E718）的轮廓，24 视图、墨迹居中。
+///
+/// 字形是一枚横放的图钉：针尖朝左（(0,12)），右侧圆头，头部与杆之间是
+/// 第二段轮廓挖出的负空间。Windows 直接渲染字体，mac/Linux 画这份数据，
+/// 两端外形完全一致。点位由字形轮廓按 24px 缩放后导出。
+const PIN_GLYPH: &[Seg] = &[
+    Seg::Move(24.00, 17.25),
+    Seg::Line(24.00, 6.75),
+    Seg::Line(23.25, 6.75),
+    Seg::Quad(22.34, 6.75, 21.58, 7.14),
+    Seg::Quad(20.81, 7.53, 20.27, 8.25),
+    Seg::Line(14.47, 8.25),
+    Seg::Quad(14.14, 7.56, 13.64, 7.00),
+    Seg::Quad(13.16, 6.45, 12.55, 6.06),
+    Seg::Quad(11.94, 5.67, 11.22, 5.45),
+    Seg::Quad(10.52, 5.25, 9.75, 5.25),
+    Seg::Line(9.00, 5.25),
+    Seg::Line(9.00, 11.25),
+    Seg::Line(1.50, 11.25),
+    Seg::Line(0.00, 12.00),
+    Seg::Line(1.50, 12.75),
+    Seg::Line(9.00, 12.75),
+    Seg::Line(9.00, 18.75),
+    Seg::Line(9.75, 18.75),
+    Seg::Quad(10.52, 18.75, 11.22, 18.53),
+    Seg::Quad(11.94, 18.33, 12.55, 17.94),
+    Seg::Quad(13.16, 17.56, 13.64, 17.00),
+    Seg::Quad(14.14, 16.44, 14.47, 15.75),
+    Seg::Line(20.27, 15.75),
+    Seg::Quad(20.81, 16.47, 21.58, 16.86),
+    Seg::Quad(22.34, 17.25, 23.25, 17.25),
+    Seg::Close,
+    Seg::Move(22.50, 15.62),
+    Seg::Quad(22.22, 15.53, 22.02, 15.39),
+    Seg::Quad(21.83, 15.25, 21.66, 15.08),
+    Seg::Quad(21.50, 14.91, 21.36, 14.69),
+    Seg::Quad(21.23, 14.48, 21.09, 14.25),
+    Seg::Line(13.44, 14.25),
+    Seg::Line(13.27, 14.75),
+    Seg::Quad(12.94, 15.69, 12.20, 16.33),
+    Seg::Quad(11.47, 16.97, 10.50, 17.17),
+    Seg::Line(10.50, 6.83),
+    Seg::Quad(11.47, 7.03, 12.20, 7.67),
+    Seg::Quad(12.94, 8.33, 13.27, 9.25),
+    Seg::Line(13.44, 9.75),
+    Seg::Line(21.09, 9.75),
+    Seg::Quad(21.23, 9.52, 21.36, 9.30),
+    Seg::Quad(21.50, 9.09, 21.66, 8.92),
+    Seg::Quad(21.83, 8.75, 22.02, 8.61),
+    Seg::Quad(22.22, 8.47, 22.50, 8.38),
+    Seg::Close,
+];
+
 /// 系统图标字体（Win10/11 都自带；其他平台走下面的矢量回退）
 #[cfg(target_os = "windows")]
 const ICON_FONTS: [&str; 2] = [
@@ -556,30 +617,22 @@ fn from_vector(kind: Icon, side: u32, color: Rgba) -> Vec<u8> {
                 pixmap.stroke_path(&path, &paint, &stroke, t, None);
             }
         }
-        // 图钉：对齐 Segoe MDL2 U+E718「Pinned」的外形——斜置图钉：
-        // 横向拉长的圆帽压在左上，细针从帽体下沿穿出指向右下
+        // 图钉：直接用 Windows 图标字体里 U+E718「Pinned」的字形轮廓，
+        // 三条路径、同一套坐标（24 视图、墨迹居中），mac/Linux 与 Windows 像素级一致
         Icon::Pin => {
-            let head = rotate_deg(-40.0, 10.4, 9.4);
+            let mut builder = PathBuilder::new();
 
-            // 圆帽：横向拉长的椭圆，旋转后像斜放的图钉头
-            if let Some(path) = gfx_oval(10.4, 9.4, 6.4, 3.7) {
-                pixmap.fill_path(&path, &paint, FillRule::Winding, mul_t(t, head), None);
+            for seg in PIN_GLYPH {
+                match *seg {
+                    Seg::Move(x, y) => builder.move_to(x, y),
+                    Seg::Line(x, y) => builder.line_to(x, y),
+                    Seg::Quad(cx, cy, x, y) => builder.quad_to(cx, cy, x, y),
+                    Seg::Close => builder.close(),
+                }
             }
 
-            // 针杆：从帽体中心斜向穿出（随帽体一起旋转成竖直向下）
-            if let Some(path) = rect_f(9.4, 9.4, 2.0, 8.2) {
-                pixmap.fill_path(&path, &paint, FillRule::Winding, mul_t(t, head), None);
-            }
-
-            // 针尖：末段收细
-            let mut tip = PathBuilder::new();
-            tip.move_to(9.4, 17.6);
-            tip.line_to(11.4, 17.6);
-            tip.line_to(10.4, 20.0);
-            tip.close();
-
-            if let Some(path) = tip.finish() {
-                pixmap.fill_path(&path, &paint, FillRule::Winding, mul_t(t, head), None);
+            if let Some(path) = builder.finish() {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
             }
         }
     }
@@ -597,49 +650,6 @@ fn line(x1: f32, y1: f32, x2: f32, y2: f32) -> Option<tiny_skia::Path> {
 fn circle(cx: f32, cy: f32, radius: f32) -> Option<tiny_skia::Path> {
     let mut builder = PathBuilder::new();
     builder.push_circle(cx, cy, radius);
-    builder.finish()
-}
-
-/// 椭圆（微小圆角近似圆形帽）
-fn gfx_oval(cx: f32, cy: f32, rx: f32, ry: f32) -> Option<tiny_skia::Path> {
-    let mut builder = PathBuilder::new();
-    builder.push_oval(tiny_skia::Rect::from_ltrb(cx - rx, cy - ry, cx + rx, cy + ry)?);
-    builder.finish()
-}
-
-/// 绕 (cx, cy) 旋转 `deg` 度的变换
-fn rotate_deg(deg: f32, cx: f32, cy: f32) -> Transform {
-    let r = deg.to_radians();
-    let (sin, cos) = r.sin_cos();
-    Transform::from_row(
-        cos,
-        sin,
-        -sin,
-        cos,
-        cx - cos * cx + sin * cy,
-        cy - sin * cx - cos * cy,
-    )
-}
-
-/// 外层变换 `outer` 再叠加 `inner`（先 inner 后 outer）
-fn mul_t(outer: Transform, inner: Transform) -> Transform {
-    Transform::from_row(
-        outer.sx * inner.sx + outer.kx * inner.ky,
-        outer.ky * inner.sx + outer.sy * inner.ky,
-        outer.sx * inner.kx + outer.kx * inner.sy,
-        outer.ky * inner.kx + outer.sy * inner.sy,
-        outer.sx * inner.tx + outer.kx * inner.ty + outer.tx,
-        outer.ky * inner.tx + outer.sy * inner.ty + outer.ty,
-    )
-}
-
-fn rect_f(x: f32, y: f32, width: f32, height: f32) -> Option<tiny_skia::Path> {
-    let mut builder = PathBuilder::new();
-    builder.move_to(x, y);
-    builder.line_to(x + width, y);
-    builder.line_to(x + width, y + height);
-    builder.line_to(x, y + height);
-    builder.close();
     builder.finish()
 }
 
@@ -719,7 +729,7 @@ fn unpremultiply(value: u8, alpha: u8) -> u8 {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 14] = [
+    const ALL: [Icon; 15] = [
         Icon::Send,
         Icon::File,
         Icon::Star,
@@ -734,6 +744,7 @@ mod tests {
         Icon::Pad,
         Icon::SendFile,
         Icon::Retry,
+        Icon::Pin,
     ];
 
     fn white() -> Rgba {

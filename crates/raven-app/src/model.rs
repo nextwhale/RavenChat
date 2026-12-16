@@ -1,6 +1,6 @@
-//! 界面侧视图模型：把 `ls-core` 的发现结果翻成界面要的字段。
+//! 界面侧视图模型：把 `raven-core` 的发现结果翻成界面要的字段。
 
-use ls_core::discovery::Peer as NetPeer;
+use raven_core::discovery::Peer as NetPeer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use ls_core::i18n::Tr;
+use raven_core::i18n::Tr;
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 

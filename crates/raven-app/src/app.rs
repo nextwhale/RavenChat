@@ -33,18 +33,13 @@ pub fn Root() -> impl IntoElement {
         nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
 
         let lang = tray_state.lang.get();
-        let t = ls_core::i18n::tr(lang);
+        let t = raven_core::i18n::tr(lang);
         let pet_on = tray_state.pet.get();
         let accepting = tray_state.accepting.get();
         // 有未读或待确认文件时，托盘图标明暗交替
         let unread = tray_state.unread.get();
         let alert = unread > 0 || !tray_state.pending.get().is_empty();
         let dim = alert && tray_state.flash.get();
-        let icon_color = if dim {
-            [0.34, 0.39, 0.48]
-        } else {
-            [0.95, 0.96, 0.98]
-        };
 
         let click_state = tray_state.clone();
         let scan_state = tray_state.clone();
@@ -56,7 +51,7 @@ pub fn Root() -> impl IntoElement {
                 .icon(ImageSrc::rgba(
                     32,
                     32,
-                    crate::logo::raster(32, icon_color, unread > 0),
+                    crate::logo::raster(32, dim, unread > 0),
                 ))
                 .tooltip("渡鸦 · 内网互传")
                 .menu([
@@ -678,11 +673,11 @@ fn bubble_for(s: &Rc<State>) -> Option<Bubble> {
     let item = items.first()?;
 
     let body = match item.kind {
-        ls_core::transfer::Kind::Text => item.text.clone(),
-        ls_core::transfer::Kind::File => {
+        raven_core::transfer::Kind::Text => item.text.clone(),
+        raven_core::transfer::Kind::File => {
             let path = item.path.clone().unwrap_or_default();
 
-            if ls_core::settings::is_image_path(&path) {
+            if raven_core::settings::is_image_path(&path) {
                 "[图片]".to_owned()
             } else {
                 format!("[文件] {}", item.text)

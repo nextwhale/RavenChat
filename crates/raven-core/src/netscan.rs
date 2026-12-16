@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use ls_proto::DISCOVER_PORT;
+use raven_proto::DISCOVER_PORT;
 use if_addrs::IfAddr;
 
 /// /24 掩码：网段统一收敛到 /24 粒度（扫描成本可控，254 包一段）

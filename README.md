@@ -141,8 +141,8 @@ The HarmonyOS package is shipped **unsigned**: it cannot be installed as-is. Ope
 ### Build from source
 
 ```bash
-# Rust 1.85+ required (ls-app uses edition 2024)
-cargo build --release -p ls-app
+# Rust 1.85+ required (raven-app uses edition 2024)
+cargo build --release -p raven-app
 # output: target/release/RavenChat(.exe)
 ```
 
@@ -152,7 +152,7 @@ Linux also needs GTK4 development headers:
 sudo apt-get install -y libgtk-4-dev
 ```
 
-For HarmonyOS, use the nshm packaging toolchain inside `crates/ls-app` (output lands in `.nsh/out/harmonyos/`).
+For HarmonyOS, use the nshm packaging toolchain inside `crates/raven-app` (output lands in `.nsh/out/harmonyos/`).
 
 ### Data directories
 
@@ -311,8 +311,8 @@ flowchart LR
 ### 从源码构建
 
 ```bash
-# 需要 Rust 1.85+（ls-app 使用 edition 2024）
-cargo build --release -p ls-app
+# 需要 Rust 1.85+（raven-app 使用 edition 2024）
+cargo build --release -p raven-app
 # 产物：target/release/RavenChat(.exe)
 ```
 
@@ -322,7 +322,7 @@ Linux 额外需要 GTK4 开发库：
 sudo apt-get install -y libgtk-4-dev
 ```
 
-鸿蒙 HAP 需使用 nshm 打包链，在 `crates/ls-app` 下执行打包命令（产物在 `.nsh/out/harmonyos/`）。
+鸿蒙 HAP 需使用 nshm 打包链，在 `crates/raven-app` 下执行打包命令（产物在 `.nsh/out/harmonyos/`）。
 
 ### 数据目录
 

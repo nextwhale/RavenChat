@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ls_proto::{Message, WebPeer, ANNOUNCE_SECS, DISCOVER_PORT, EXPIRE_SECS, PROTO_VERSION};
+use raven_proto::{Message, WebPeer, ANNOUNCE_SECS, DISCOVER_PORT, EXPIRE_SECS, PROTO_VERSION};
 use socket2::{Domain, Protocol, Socket, Type};
 use if_addrs::IfAddr;
 
@@ -291,7 +291,7 @@ impl Discovery {
         let worker = Arc::clone(&inner);
 
         std::thread::Builder::new()
-            .name("ls-discovery".into())
+            .name("raven-discovery".into())
             .spawn(move || run(socket, worker))?;
 
         Ok(Self { inner })

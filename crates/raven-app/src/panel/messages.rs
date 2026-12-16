@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use ls_core::i18n::tr;
+use raven_core::i18n::tr;
 use nsh_core::prelude::*;
 
 use crate::panel::{ago, ellipsize_by, ellipsize_row_name};

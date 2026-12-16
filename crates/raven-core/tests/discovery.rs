@@ -1,11 +1,11 @@
 //! 真机联调：同机起两个发现实例，应该互相看见。
 //!
 //! 依赖 UDP 广播（防火墙可能挡），默认不跑：
-//! `cargo test -p ls-core --test discovery -- --ignored --nocapture`
+//! `cargo test -p raven-core --test discovery -- --ignored --nocapture`
 
 use std::time::{Duration, Instant};
 
-use ls_core::discovery::Discovery;
+use raven_core::discovery::Discovery;
 
 fn wait_until(mut check: impl FnMut() -> bool, limit: Duration) -> bool {
     let start = Instant::now();

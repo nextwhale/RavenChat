@@ -5,7 +5,7 @@ mod messages;
 
 use std::rc::Rc;
 
-use ls_core::i18n::{Lang, Tr, tr};
+use raven_core::i18n::{Lang, Tr, tr};
 use nsh_core::element::ImageSrc;
 use nsh_core::element::desktop::{popup_menu_at, MenuItem};
 use nsh_core::element::input;

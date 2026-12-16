@@ -102,7 +102,7 @@ impl Drop for Server {
 }
 
 use crate::webpeers::WebHub;
-use ls_proto::WebPeer;
+use raven_proto::WebPeer;
 
 /// 联系人镜像的一条：界面线程写入，传输线程读取，供 H5 的 `/api/peers`、`/api/relay` 用
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,7 +160,7 @@ pub fn serve(
     let pk_cache: PkCache = Arc::new(Mutex::new(HashMap::new()));
 
     std::thread::Builder::new()
-        .name("ls-web".into())
+        .name("raven-web".into())
         .spawn(move || {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
@@ -237,7 +237,7 @@ fn handle(
                 page.push_str(&format!(r#"<script>window.__LS_LANG="{lang}"</script>"#));
             }
 
-            page.push_str(ls_web::INDEX);
+            page.push_str(raven_web::INDEX);
 
             respond(&mut stream, 200, "text/html; charset=utf-8", page.as_bytes(), None);
         }
@@ -1175,7 +1175,7 @@ mod tests {
 
     #[test]
     fn unique_path_avoids_overwrite() {
-        let dir = std::env::temp_dir().join(format!("ls-transfer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("raven-transfer-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
 
         let first = unique_path(&dir, "报告.pdf");
