@@ -172,7 +172,13 @@ Override the data directory with the `RAVEN_DATA_DIR` environment variable.
 
 ### License
 
-MIT
+**GNU General Public License v3.0 only** (`GPL-3.0-only`) — full text in [LICENSE](LICENSE).
+
+You may use, modify and redistribute this software, including commercially, but any fork or derivative you distribute must also be licensed under GPL-3.0 and ship its complete corresponding source. No warranty.
+
+**Trademarks and branding are not licensed.** GPL-3.0 covers the code only, not the "RavenChat" name, the raven logo, the app/tray icons or the desktop-pet artwork. If you publish a modified build, rename it and replace that branding — see [TRADEMARK.md](TRADEMARK.md).
+
+Releases published before this license change were distributed under MIT and remain available under MIT for those copies.
 
 ---
 
@@ -342,4 +348,10 @@ sudo apt-get install -y libgtk-4-dev
 
 ### 许可
 
-MIT
+**GNU 通用公共许可证第 3 版**（`GPL-3.0-only`），全文见 [LICENSE](LICENSE)。
+
+你可以自由使用、修改与再分发（含商业用途），但分发修改后的版本时，必须以 GPL-3.0 授权并公开完整的对应源代码；不提供任何担保。
+
+**商标与品牌不在授权范围内。** GPL 授权的是代码，不包含 "RavenChat" 名称、渡鸦 LOGO、应用 / 托盘图标与桌宠形象。发布衍生版本请改名并替换这些品牌元素，详见 [TRADEMARK.md](TRADEMARK.md)。
+
+在此次变更之前发布的版本按 MIT 授权，那些副本仍可继续按 MIT 使用。
