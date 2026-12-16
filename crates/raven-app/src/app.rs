@@ -12,13 +12,13 @@ use nsh_core::desktop::{
 };
 use nsh_core::element::ImageSrc;
 use nsh_core::element::desktop::{
-    MenuItem, TrayClickEvent, displays, open_window, set_tray, tray, window,
+    MenuItem, TrayClickEvent, displays, open_window, popup_menu, set_tray, tray, window,
 };
 use nsh_core::geometry::{Bounds, Points, point};
 use nsh_core::prelude::*;
 
 use crate::model::Device;
-use crate::pet::Mood;
+use crate::pet::{Mood, Skin};
 use crate::platform::overlay::{self, Bubble, Event, Peer, Ring, Scene};
 use crate::state::{self, State};
 
@@ -650,31 +650,23 @@ fn pump(s: &Rc<State>) {
             }
             // 双击宠物本体 = 打开主窗口（只显示不切换：第一次单击可能
             // 已把面板叫出来，这里再 toggle 就变成隐藏了）
-            Event::DoubleClick => {
-                s.ring.set(false);
-                show_panel(s);
-            }
-            // 宠物右键菜单（Windows 原生弹层）的选择结果
+            Event::DoubleClick => open_main_window(s),
+            // Windows 后端直接弹原生菜单，这里消费选择结果
             Event::MenuAction(cmd) => {
-                s.ring.set(false);
-
                 if cmd == 1 {
-                    show_panel(s);
+                    open_main_window(s);
                 } else if (10..14).contains(&cmd) {
                     let skin = match cmd {
-                        11 => crate::pet::Skin::Kangaroo,
-                        12 => crate::pet::Skin::Whale,
-                        13 => crate::pet::Skin::Boat,
-                        _ => crate::pet::Skin::Raven,
+                        11 => Skin::Kangaroo,
+                        12 => Skin::Whale,
+                        13 => Skin::Boat,
+                        _ => Skin::Raven,
                     };
 
-                    s.set_skin(skin);
+                    choose_pet_skin(s, skin);
                 }
             }
-            Event::RightClick { .. } => {
-                // macOS 后端没有原生弹层：右键仍把面板开到托盘位置
-                toggle_panel(s, None);
-            }
+            Event::RightClick => show_pet_menu(s),
             Event::Moved { x, y } => {
                 s.settings.borrow_mut().pet_position = Some((x, y));
                 s.dirty.set(true);
@@ -707,6 +699,46 @@ fn pump(s: &Rc<State>) {
             }
         }
     }
+}
+
+/// 桌宠菜单共用动作：无论选择来自 Windows 原生菜单还是 macOS NSH 弹层都一致。
+fn open_main_window(s: &Rc<State>) {
+    s.ring.set(false);
+    show_panel(s);
+}
+
+fn choose_pet_skin(s: &Rc<State>, skin: Skin) {
+    s.ring.set(false);
+    s.set_skin(skin);
+}
+
+/// macOS 的桌宠右键菜单，与 Windows 的「主窗口 / 主题」菜单保持同一内容。
+fn show_pet_menu(s: &Rc<State>) {
+    s.ring.set(false);
+
+    let t = raven_core::i18n::tr(s.lang.get_untracked());
+    let current = s.skin.get_untracked();
+    let main_state = Rc::clone(s);
+
+    let themes = [
+        (t.skin_raven, Skin::Raven),
+        (t.skin_kangaroo, Skin::Kangaroo),
+        (t.skin_whale, Skin::Whale),
+        (t.skin_boat, Skin::Boat),
+    ]
+    .into_iter()
+    .map(|(label, skin)| {
+        let state = Rc::clone(s);
+
+        MenuItem::new(label)
+            .checked(current == skin)
+            .on_select(move || choose_pet_skin(&state, skin))
+    });
+
+    let _ = popup_menu(vec![
+        MenuItem::new(t.pet_menu_main).on_select(move || open_main_window(&main_state)),
+        MenuItem::submenu(t.pet_menu_theme, themes),
+    ]);
 }
 
 fn scene_of(s: &Rc<State>) -> Scene {

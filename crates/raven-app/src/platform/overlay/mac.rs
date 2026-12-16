@@ -163,12 +163,7 @@ define_class!(
 
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, _event: &NSEvent) {
-            let (x, y) = cursor_top_left();
-            let scale = shared().scale.max(1.0);
-            shared().events.push_back(Event::RightClick {
-                x: x * scale,
-                y: y * scale,
-            });
+            shared().events.push_back(Event::RightClick);
         }
 
     }

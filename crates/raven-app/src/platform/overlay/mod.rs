@@ -41,9 +41,9 @@ pub enum Event {
     DoubleClick,
     /// 点到未读气泡：打开消息面板
     BubbleClick,
-    /// 右键（macOS 后端还在用；Windows 在窗口线程直接弹原生菜单）
-    RightClick { x: f32, y: f32 },
-    /// 宠物右键菜单的选项：1=主窗口，10..=12=宠物皮肤
+    /// 右键菜单请求（macOS 交回应用层用 NSH 弹层；Windows 在窗口线程直接弹原生菜单）
+    RightClick,
+    /// 宠物右键菜单的选项：1=主窗口，10..=13=宠物皮肤
     MenuAction(u32),
     /// 拖动结束后的窗口左上角
     Moved { x: f32, y: f32 },
