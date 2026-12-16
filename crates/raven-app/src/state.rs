@@ -432,7 +432,8 @@ impl State {
 
             Arc::new(move |peer_id: &str, name: &str| {
                 let db = MainDb::open(&MainDb::default_path()).ok()?;
-                let fav = db.toggle_favorite(peer_id, name).ok()?;
+                // 网页端不带头像，先记 0，桌面端下一轮同步会补上
+                let fav = db.toggle_favorite(peer_id, name, 0).ok()?;
 
                 dirty.store(true, Ordering::Relaxed);
 
@@ -648,6 +649,10 @@ impl State {
 
         let peers: Vec<Device> = discovery.peers().into_iter().map(Device::from).collect();
 
+        // 对方改名/换头像后，跟着广播（或活跃会话心跳）的节奏落进本地联系人，
+        // 离线时仍能显示最新的名字与头像；不做即时推送。
+        self.sync_contact_identity(&peers);
+
         // 正在聊天的对端走单播名片心跳保持 2s 新鲜（网页设备没有自己的 ip，走宿主 hello）
         let chat_ip = self.active.get_untracked().and_then(|id| {
             peers
@@ -723,6 +728,42 @@ impl State {
 
         if !same_peers(&self.peers.get_untracked(), &peers) {
             self.peers.set(peers);
+        }
+    }
+
+    /// 广播/心跳里的昵称与头像变更同步到本地联系人（收藏 + 聊天联系人）。
+    /// 只在发现表刷新时做，频率跟随广播，不做即时推送。
+    fn sync_contact_identity(&self, peers: &[Device]) {
+        let Some(db) = self.main_db.as_ref() else {
+            return;
+        };
+
+        let favorites = self.favorites.get_untracked();
+        let chats = self.chat_contacts.get_untracked();
+        let mut changed = false;
+
+        for peer in peers.iter().filter(|peer| peer.online && !peer.name.is_empty()) {
+            let differs = |name: &str, avatar: u8| name != peer.name || avatar != peer.avatar;
+            let known = favorites.iter().any(|contact| {
+                contact.peer_id == peer.id && differs(&contact.name, contact.avatar)
+            }) || chats.iter().any(|chat| {
+                chat.peer_id == peer.id && differs(&chat.name, chat.avatar)
+            });
+
+            if !known {
+                continue;
+            }
+
+            match db.sync_contact_identity(&peer.id, &peer.name, peer.avatar) {
+                Ok(true) => changed = true,
+                Ok(false) => {}
+                Err(err) => log::warn!("联系人信息同步失败：{err}"),
+            }
+        }
+
+        if changed {
+            self.favorites.set(db.load_contacts());
+            self.chat_contacts.set(db.load_chats());
         }
     }
 
@@ -983,6 +1024,7 @@ impl State {
             Some(name) if !name.is_empty() => name,
             _ => self.resolve_name(id),
         };
+        let avatar = chat.as_ref().map(|contact| contact.avatar).unwrap_or(0);
         let platform = chat
             .map(|contact| Platform::from_key(&contact.platform))
             .unwrap_or(Platform::Windows);
@@ -994,7 +1036,7 @@ impl State {
             ip: String::new(),
             port: 0,
             pk: String::new(),
-            avatar: 0,
+            avatar,
             trusted: false,
             online: false,
             seen_secs: 0,
@@ -2308,7 +2350,7 @@ impl State {
                 ip: String::new(),
                 port: 0,
                 pk: String::new(),
-                avatar: 0,
+                avatar: chat.avatar,
                 trusted: false,
                 online: false,
                 seen_secs: 0,
@@ -2406,13 +2448,28 @@ impl State {
             .any(|contact| contact.peer_id == peer_id)
     }
 
-    /// 「收藏」按钮；`name` 存下来，离线时也能显示
+    /// 「收藏」按钮；`name` 与头像存下来，离线时也能显示
     pub fn toggle_favorite(&self, peer_id: &str, name: &str) {
         let Some(db) = self.main_db.as_ref() else {
             return;
         };
 
-        if let Err(err) = db.toggle_favorite(peer_id, name) {
+        let avatar = self
+            .peers
+            .get_untracked()
+            .into_iter()
+            .find(|peer| peer.id == peer_id)
+            .map(|peer| peer.avatar)
+            .or_else(|| {
+                self.chat_contacts
+                    .get_untracked()
+                    .into_iter()
+                    .find(|chat| chat.peer_id == peer_id)
+                    .map(|chat| chat.avatar)
+            })
+            .unwrap_or(0);
+
+        if let Err(err) = db.toggle_favorite(peer_id, name, avatar) {
             log::warn!("收藏落盘失败：{err}");
         }
 
@@ -2677,7 +2734,7 @@ impl State {
                 ip: String::new(),
                 port: 0,
                 pk: String::new(),
-                avatar: 0,
+                avatar: contact.avatar,
                 trusted: true,
                 online: false,
                 seen_secs: 0,
@@ -2701,7 +2758,7 @@ impl State {
                 ip: String::new(),
                 port: 0,
                 pk: String::new(),
-                avatar: 0,
+                avatar: chat.avatar,
                 trusted: false,
                 online: false,
                 seen_secs: 0,
@@ -2739,6 +2796,7 @@ fn same_peers(old: &[Device], new: &[Device]) -> bool {
         && old.iter().zip(new).all(|(old, new)| {
             old.id == new.id
                 && old.name == new.name
+                && old.avatar == new.avatar
                 && old.ip == new.ip
                 && old.online == new.online
                 && old.pk == new.pk
@@ -3047,6 +3105,7 @@ mod tests {
         raven_core::contacts::Contact {
             peer_id: id.to_owned(),
             name: id.to_owned(),
+            avatar: 0,
             favorited_at: 0,
         }
     }

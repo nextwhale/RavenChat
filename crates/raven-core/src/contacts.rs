@@ -10,9 +10,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Contact {
     pub peer_id: String,
-    /// 收藏时的名字（离线时用它显示）
+    /// 最近一次同步的名字（离线时用它显示）
     #[serde(default)]
     pub name: String,
+    /// 最近一次同步的内置头像编号（0 = 按名字首字符渲染）
+    #[serde(default)]
+    pub avatar: u8,
     pub favorited_at: u64,
 }
 
@@ -22,6 +25,9 @@ pub struct Contact {
 pub struct ChatContact {
     pub peer_id: String,
     pub name: String,
+    /// 最近一次同步的内置头像编号（0 = 按名字首字符渲染）
+    #[serde(default)]
+    pub avatar: u8,
     /// 记录时的平台（离线后按它渲染设备徽标）
     #[serde(default)]
     pub platform: String,

@@ -51,11 +51,13 @@ impl MainDb {
              CREATE TABLE IF NOT EXISTS contacts (
                peer_id TEXT PRIMARY KEY,
                name TEXT NOT NULL DEFAULT '',
+               avatar INTEGER NOT NULL DEFAULT 0,
                favorited_at INTEGER NOT NULL DEFAULT 0
              );
              CREATE TABLE IF NOT EXISTS chat_contacts (
                peer_id TEXT PRIMARY KEY,
                name TEXT NOT NULL DEFAULT '',
+               avatar INTEGER NOT NULL DEFAULT 0,
                platform TEXT NOT NULL DEFAULT '',
                chat_at INTEGER NOT NULL DEFAULT 0
              );
@@ -64,6 +66,16 @@ impl MainDb {
                ttl_minutes INTEGER NOT NULL DEFAULT 0
              );",
         )?;
+
+        // 老库补列：联系人记录要存对方的头像编号（新库建表时已有，重复加列直接忽略）
+        let _ = conn.execute(
+            "ALTER TABLE contacts ADD COLUMN avatar INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE chat_contacts ADD COLUMN avatar INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
 
         Ok(Self { conn })
     }
@@ -96,10 +108,9 @@ impl MainDb {
     /* ---------- 收藏 ---------- */
 
     pub fn load_contacts(&self) -> Vec<Contact> {
-        let Ok(mut statement) = self
-            .conn
-            .prepare("SELECT peer_id, name, favorited_at FROM contacts ORDER BY favorited_at")
-        else {
+        let Ok(mut statement) = self.conn.prepare(
+            "SELECT peer_id, name, avatar, favorited_at FROM contacts ORDER BY favorited_at",
+        ) else {
             return Vec::new();
         };
 
@@ -107,7 +118,8 @@ impl MainDb {
             Ok(Contact {
                 peer_id: row.get(0)?,
                 name: row.get(1)?,
-                favorited_at: row.get::<_, i64>(2)?.max(0) as u64,
+                avatar: row.get::<_, i64>(2)?.max(0) as u8,
+                favorited_at: row.get::<_, i64>(3)?.max(0) as u64,
             })
         });
 
@@ -121,13 +133,15 @@ impl MainDb {
         self.conn.execute("DELETE FROM contacts", [])?;
 
         let mut statement = self.conn.prepare(
-            "INSERT OR REPLACE INTO contacts (peer_id, name, favorited_at) VALUES (?1, ?2, ?3)",
+            "INSERT OR REPLACE INTO contacts (peer_id, name, avatar, favorited_at)
+             VALUES (?1, ?2, ?3, ?4)",
         )?;
 
         for contact in contacts {
             statement.execute(params![
                 contact.peer_id,
                 contact.name,
+                contact.avatar as i64,
                 contact.favorited_at as i64
             ])?;
         }
@@ -136,7 +150,7 @@ impl MainDb {
     }
 
     /// 返回切换后的状态：true = 已收藏
-    pub fn toggle_favorite(&self, peer_id: &str, name: &str) -> rusqlite::Result<bool> {
+    pub fn toggle_favorite(&self, peer_id: &str, name: &str, avatar: u8) -> rusqlite::Result<bool> {
         let mut contacts = self.load_contacts();
         let now_favorite = match contacts.iter().position(|c| c.peer_id == peer_id) {
             Some(index) => {
@@ -147,6 +161,7 @@ impl MainDb {
                 contacts.push(Contact {
                     peer_id: peer_id.to_string(),
                     name: name.to_string(),
+                    avatar,
                     favorited_at: now_seconds(),
                 });
                 true
@@ -161,7 +176,7 @@ impl MainDb {
 
     pub fn load_chats(&self) -> Vec<ChatContact> {
         let Ok(mut statement) = self.conn.prepare(
-            "SELECT peer_id, name, platform, chat_at FROM chat_contacts ORDER BY chat_at",
+            "SELECT peer_id, name, avatar, platform, chat_at FROM chat_contacts ORDER BY chat_at",
         ) else {
             return Vec::new();
         };
@@ -170,8 +185,9 @@ impl MainDb {
             Ok(ChatContact {
                 peer_id: row.get(0)?,
                 name: row.get(1)?,
-                platform: row.get(2)?,
-                chat_at: row.get::<_, i64>(3)?.max(0) as u64,
+                avatar: row.get::<_, i64>(2)?.max(0) as u8,
+                platform: row.get(3)?,
+                chat_at: row.get::<_, i64>(4)?.max(0) as u64,
             })
         });
 
@@ -185,14 +201,15 @@ impl MainDb {
         self.conn.execute("DELETE FROM chat_contacts", [])?;
 
         let mut statement = self.conn.prepare(
-            "INSERT OR REPLACE INTO chat_contacts (peer_id, name, platform, chat_at)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR REPLACE INTO chat_contacts (peer_id, name, avatar, platform, chat_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
 
         for chat in chats {
             statement.execute(params![
                 chat.peer_id,
                 chat.name,
+                chat.avatar as i64,
                 chat.platform,
                 chat.chat_at as i64
             ])?;
@@ -222,12 +239,34 @@ impl MainDb {
             None => chats.push(ChatContact {
                 peer_id: peer_id.to_string(),
                 name: name.to_string(),
+                avatar: 0,
                 platform: platform.to_string(),
                 chat_at: now_seconds(),
             }),
         }
 
         self.save_chats(&chats)
+    }
+
+    /// 广播/心跳带来的最新昵称与头像：同步进本地联系人（收藏 + 聊天联系人）。
+    /// 只更新已有记录、不新增；返回是否有改动。
+    pub fn sync_contact_identity(
+        &self,
+        peer_id: &str,
+        name: &str,
+        avatar: u8,
+    ) -> rusqlite::Result<bool> {
+        let updated = self.conn.execute(
+            "UPDATE contacts SET name = ?2, avatar = ?3
+             WHERE peer_id = ?1 AND (name != ?2 OR avatar != ?3)",
+            params![peer_id, name, avatar as i64],
+        )? + self.conn.execute(
+            "UPDATE chat_contacts SET name = ?2, avatar = ?3
+             WHERE peer_id = ?1 AND (name != ?2 OR avatar != ?3)",
+            params![peer_id, name, avatar as i64],
+        )?;
+
+        Ok(updated > 0)
     }
 
     /* ---------- 阅后即焚时效 ---------- */
@@ -327,14 +366,15 @@ mod tests {
         let db = open_temp(&dir);
 
         assert!(db.load_contacts().is_empty());
-        assert!(db.toggle_favorite("p1", "书房台式").unwrap());
+        assert!(db.toggle_favorite("p1", "书房台式", 3).unwrap());
 
         let again = open_temp(&dir);
         let contacts = again.load_contacts();
         assert_eq!(contacts.len(), 1);
         assert_eq!(contacts[0].name, "书房台式");
+        assert_eq!(contacts[0].avatar, 3);
 
-        assert!(!again.toggle_favorite("p1", "书房台式").unwrap());
+        assert!(!again.toggle_favorite("p1", "书房台式", 3).unwrap());
         assert!(again.load_contacts().is_empty());
     }
 
@@ -355,6 +395,31 @@ mod tests {
         assert_eq!(p1.name, "书房电脑");
         let web = chats.iter().find(|c| c.peer_id == "web-9").unwrap();
         assert_eq!(web.platform, "web-mobile");
+    }
+
+    #[test]
+    fn identity_sync_updates_name_and_avatar() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open_temp(&dir);
+
+        db.toggle_favorite("p1", "旧名", 1).unwrap();
+        db.upsert_chat("p1", "旧名", "windows").unwrap();
+
+        assert!(db.sync_contact_identity("p1", "新名", 7).unwrap());
+
+        let contacts = db.load_contacts();
+        assert_eq!(contacts[0].name, "新名");
+        assert_eq!(contacts[0].avatar, 7);
+
+        let chats = db.load_chats();
+        assert_eq!(chats[0].name, "新名");
+        assert_eq!(chats[0].avatar, 7);
+
+        // 没变化不报改动；没记录的设备不会被新建
+        assert!(!db.sync_contact_identity("p1", "新名", 7).unwrap());
+        assert!(!db.sync_contact_identity("p2", "陌生人", 2).unwrap());
+        assert_eq!(db.load_contacts().len(), 1);
+        assert_eq!(db.load_chats().len(), 1);
     }
 
     #[test]
