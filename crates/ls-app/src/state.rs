@@ -2261,6 +2261,7 @@ impl State {
         self.pinned.set(pinned);
         self.settings.borrow_mut().panel_pinned = pinned;
         self.dirty.set(true);
+        self.sync_panel_escape();
 
         if !pinned && crate::platform::foreground_is_other_process() {
             log::info!("取消钉住且前台已切走，收起面板");
@@ -2270,6 +2271,18 @@ impl State {
                 panel.hide();
             }
         }
+    }
+
+    /// NSH 的 Popup 默认「Escape 关窗」，那条路径在平台层直接 dismiss，
+    /// 不经过我们的失焦判断——钉住了照样一键没。所以把钉住状态同步成窗口属性。
+    pub fn sync_panel_escape(&self) {
+        let Some(panel) = self.panel.borrow().clone() else {
+            return;
+        };
+
+        let mut attrs = nsh_core::desktop::WindowAttributes::default();
+        attrs.close_on_escape = Some(!self.pinned.get_untracked());
+        panel.set(attrs);
     }
 
     pub fn set_skin(&self, skin: Skin) {

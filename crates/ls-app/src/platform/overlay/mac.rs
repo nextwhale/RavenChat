@@ -47,6 +47,11 @@ struct Shared {
     pending: Option<(f32, f32)>,
     scale: f32,
     visible: bool,
+    /// 当前窗口边长（逻辑点）：宠物 96 / 环形 340，0 = 还没建窗
+    side: f32,
+    /// 主屏高度（逻辑点）：引擎线程没有 MainThreadMarker，拿不到 NSScreen，
+    /// 由主线程每帧写进来，供全局光标换算「左上原点」
+    screen_h: f64,
 }
 
 fn shared() -> MutexGuard<'static, Shared> {
@@ -58,6 +63,8 @@ fn shared() -> MutexGuard<'static, Shared> {
             pending: None,
             scale: 1.0,
             visible: true,
+            side: 0.0,
+            screen_h: 900.0,
         })
     });
 
@@ -90,6 +97,8 @@ struct Local {
     lbutton: bool,
     /// 有文件正在窗口上方拖动：期间禁止穿透，保证拖放命中测试能落到窗口
     drop_active: bool,
+    /// 上一次左键按下的时刻与屏幕位置（逻辑点）：手写双击配对用
+    last_click: Option<(std::time::Instant, f32, f32)>,
     /// 双击的第二次按下已发过 DoubleClick：抬起时不再发 Click
     suppress: bool,
     /// 文件拖到第几个头像上（高亮用）
@@ -138,15 +147,8 @@ define_class!(
         }
 
         #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, event: &NSEvent) {
+        fn mouse_down(&self, _event: &NSEvent) {
             begin_drag();
-
-            // 双击宠物 = 打开主窗口（与 Windows 的分层窗口一致）。
-            // AppKit 自己按系统双击时限 + 位移判 clickCount，不用手写计时
-            if event.clickCount() >= 2 {
-                LOCAL.with(|cell| cell.borrow_mut().suppress = true);
-                shared().events.push_back(Event::DoubleClick);
-            }
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -369,19 +371,22 @@ fn tick_main() {
     };
 
     let scale = screen_scale(mtm);
-    let _screen_h = screen_height(mtm);
+    let screen_h = screen_height(mtm);
     let visible = VISIBLE.with(|cell| *cell.borrow());
 
     // ① 短临界区：只搬数据，绝不渲染
     let (ring_shown, scene) = {
         let mut state = shared();
         state.scale = scale;
+        state.screen_h = screen_h;
         state.visible = visible;
         if let Some(pos) = state.pending.take() {
             state.pos = pos;
         }
 
         if !state.visible {
+            // 宠物关着：窗口不在屏上，别拿它的旧矩形当「自有窗口」
+            state.side = 0.0;
             LOCAL.with(|cell| {
                 let mut local = cell.borrow_mut();
                 if !local.hidden {
@@ -397,6 +402,7 @@ fn tick_main() {
 
         let expanded = state.scene.ring.is_some() || state.scene.bubble.is_some();
         let side = if expanded { paint::RING } else { paint::PET };
+        state.side = side;
         let previous = LOCAL.with(|cell| cell.borrow().side);
         if previous > 0.0 && previous != side {
             let delta = (side - previous) / 2.0;
@@ -481,15 +487,68 @@ fn tick_main() {
 
 /* ---------- 鼠标 ---------- */
 
+/// 两次按下算双击的位移上限（逻辑点）：与 win.rs 的 14 物理像素同一条规则
+const DBLCLICK_SLOP: f32 = 14.0;
+
+/// 系统双击时限（用户在「系统设置 → 辅助功能 → 指针控制」里可调）
+fn double_click_limit() -> std::time::Duration {
+    if MainThreadMarker::new().is_some() {
+        let secs = NSEvent::doubleClickInterval();
+        if secs.is_finite() && secs > 0.0 {
+            return std::time::Duration::from_secs_f64(secs);
+        }
+    }
+
+    std::time::Duration::from_millis(500)
+}
+
 fn begin_drag() {
     let pos = shared().pos;
-    LOCAL.with(|cell| {
+    let cursor = cursor_top_left();
+    let now = std::time::Instant::now();
+    let limit = double_click_limit();
+
+    let (double, gap) = LOCAL.with(|cell| {
         let mut local = cell.borrow_mut();
         local.dragging = true;
         local.moved = false;
-        local.drag_from = cursor_top_left();
+        local.drag_from = cursor;
         local.drag_origin = pos;
+
+        // 双击检测在**第二次按下**，且只比屏幕坐标：第一次单击展开环形会把
+        // 窗口从 96pt 撑到 340pt 并挪位 122pt，AppKit 的 clickCount 因此永远
+        // 到不了 2（它要求两次按下落在同一窗口的同一位置）——手写配对才行，
+        // 与 win.rs 的 `GetDoubleClickTime` + 14px 判定是同一条规则。
+        let gap = local
+            .last_click
+            .map(|(at, x, y)| {
+                (
+                    now.duration_since(at).as_millis() as u64,
+                    (cursor.0 - x).hypot(cursor.1 - y),
+                )
+            })
+            .filter(|(_, dist)| *dist <= DBLCLICK_SLOP);
+
+        if gap.is_some_and(|(ms, _)| ms <= limit.as_millis() as u64) {
+            local.last_click = None;
+            local.suppress = true;
+            (true, gap.map(|(ms, _)| ms))
+        } else {
+            local.last_click = Some((now, cursor.0, cursor.1));
+            local.suppress = false;
+            (false, gap.map(|(ms, _)| ms))
+        }
     });
+
+    match gap {
+        Some(ms) => log::info!("宠物：按下（距上次按下 {ms}ms）"),
+        None => log::info!("宠物：按下（无双击候选）"),
+    }
+
+    if double {
+        log::info!("宠物：双击 → 打开主窗口");
+        shared().events.push_back(Event::DoubleClick);
+    }
 }
 
 fn drag() {
@@ -646,6 +705,93 @@ fn screen_scale(mtm: MainThreadMarker) -> f32 {
         .map(|screen| screen.backingScaleFactor() as f32)
         .filter(|scale| *scale > 0.0)
         .unwrap_or(1.0)
+}
+
+/* ---------- 「点到自有窗口之外」 ---------- */
+
+/// 按下与抬起的位移超过它就算拖拽，不算点击：
+/// 从访达拖文件到桌宠也压着左键，那一下不该把面板收掉。
+const CLICK_SLOP: f32 = 12.0;
+
+/// 按下必须晚于面板出现这么多才算「点了外面」：点托盘把面板叫出来的那一下，
+/// 采样可能落在 show 之后（引擎 16ms 才取一次），会把它误读成外面的一次点击。
+const CLICK_GRACE: std::time::Duration = std::time::Duration::from_millis(150);
+
+#[derive(Default)]
+struct ClickWatch {
+    /// 左键正按着
+    down: bool,
+    /// 按下时的光标（左上原点逻辑点）
+    from: (f32, f32),
+    /// 按下时光标在自有窗口之外
+    outside: bool,
+    /// 按下的时刻：比面板出现还早的按下不算（点托盘开面板的那一下）
+    at: Option<std::time::Instant>,
+}
+
+thread_local! {
+    /// 只有引擎线程的 `pump` 每帧调一次
+    static CLICK: RefCell<ClickWatch> = RefCell::new(ClickWatch::default());
+}
+
+/// 左键在自有窗口之外完成了一次点击（按下与抬起都在外面，且没拖拽）。
+///
+/// macOS 的菜单栏 App 在后台，AppKit 从不把它的窗口当 key window，
+/// `windowDidResignKey:` 与 NSH 的 `on_focus_change` 都收不到「用户点了别的程序」，
+/// 失焦收起形同不存在。`NSEvent` 的这两个类方法不要求主线程，于是自己采样。
+///
+/// `rects`：面板等自有窗口的逻辑矩形（左上原点，与 `pos` 同一坐标系），
+/// 桌宠/环形自己的窗口由本模块的 `side`/`pos` 补上；`shown`：面板这次出现的时刻。
+pub fn outside_click(rects: &[(f32, f32, f32, f32)], shown: std::time::Instant) -> bool {
+    let pressed = NSEvent::pressedMouseButtons() & 1 != 0;
+    let at = cursor_logical();
+
+    CLICK.with(|cell| {
+        let mut watch = cell.borrow_mut();
+
+        if pressed {
+            if !watch.down {
+                watch.down = true;
+                watch.from = at;
+                watch.at = Some(std::time::Instant::now());
+                watch.outside = !inside(rects, at) && !inside_overlay(at);
+            }
+
+            return false;
+        }
+
+        let clicked = watch.down
+            && watch.outside
+            && watch
+                .at
+                .is_some_and(|down| down.checked_duration_since(shown).is_some_and(|gap| gap > CLICK_GRACE))
+            && (at.0 - watch.from.0).hypot(at.1 - watch.from.1) < CLICK_SLOP;
+        watch.down = false;
+        watch.outside = false;
+        watch.at = None;
+        clicked
+    })
+}
+
+/// 全局光标，左上原点的逻辑点（引擎线程版，用主线程缓存的屏高换算）
+fn cursor_logical() -> (f32, f32) {
+    let point = NSEvent::mouseLocation();
+    (point.x as f32, (shared().screen_h as f32) - point.y as f32)
+}
+
+fn inside(rects: &[(f32, f32, f32, f32)], at: (f32, f32)) -> bool {
+    rects
+        .iter()
+        .any(|&(x, y, w, h)| at.0 >= x && at.0 < x + w && at.1 >= y && at.1 < y + h)
+}
+
+/// 桌宠 / 环形窗口自己的矩形：点它不算「点了外面」
+fn inside_overlay(at: (f32, f32)) -> bool {
+    let state = shared();
+    let (x, y) = state.pos;
+    let side = state.side;
+
+    side > 0.0 && at.0 >= x && at.0 < x + side && at.1 >= y && at.1 < y + side
 }
 
 /// AppKit 的 frame 原点在左下角；`pos` 用左上角的逻辑点。

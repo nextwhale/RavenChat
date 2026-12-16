@@ -174,8 +174,12 @@ fn show_panel(s: &Rc<State>) {
 }
 
 fn toggle_panel(s: &Rc<State>, anchor: Option<Bounds<Points>>) {
+    // 先把窗口取出来再判断：`borrow()` 的直接结果放进 `if let` 会让读锁
+    // 活到整个块结束，块里的 `s.panel.replace(..)` 当场 panic。
+    let existing = s.panel.borrow().clone();
+
     // 已经开着：再点托盘就关掉
-    if let Some(panel) = s.panel.borrow().clone() {
+    if let Some(panel) = existing {
         let visible = panel.state().map(|state| state.visible);
 
         log::info!("托盘：面板已存在，visible={visible:?}");
@@ -242,6 +246,8 @@ fn toggle_panel(s: &Rc<State>, anchor: Option<Bounds<Points>>) {
 
             s.panel.replace(Some(panel.clone()));
             s.shown_at.set(Some(std::time::Instant::now()));
+            // 新窗口带的是 Popup 默认的 Escape 关窗，按当前钉住状态盖掉
+            s.sync_panel_escape();
             panel.focus();
             s.mark_inbox_seen();
             log::info!("面板已打开");
@@ -388,7 +394,9 @@ fn sync_offer_window(s: &Rc<State>) {
         return;
     }
 
-    if let Some(window) = s.offer_window.borrow().clone() {
+    let offer = s.offer_window.borrow().clone();
+
+    if let Some(window) = offer {
         if window.state().is_some() {
             if window.state().map(|state| state.visible) != Some(true) {
                 window.show();
@@ -462,7 +470,9 @@ fn sync_image_view(s: &Rc<State>) {
         return;
     }
 
-    if let Some(win) = s.img_window().borrow().clone() {
+    let image = s.img_window().borrow().clone();
+
+    if let Some(win) = image {
         if win.state().is_some() {
             if win.state().map(|state| state.visible) != Some(true) {
                 win.show();
@@ -521,6 +531,31 @@ fn image_view_window(x: f32, y: f32) -> nsh_core::element::desktop::Window {
 
 /* ---------- 桌宠 ---------- */
 
+/// 自有窗口的逻辑矩形（左上原点）：落在这些区域里的按下不算「点了外面」。
+/// 桌宠 / 环形窗口由 mac 后端自己按 `pos`+`side` 补上。
+#[cfg(target_os = "macos")]
+fn own_rects(s: &State) -> Vec<(f32, f32, f32, f32)> {
+    [
+        s.panel.borrow().clone(),
+        s.offer_window.borrow().clone(),
+        s.img_window().borrow().clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|window| window.state())
+    .filter(|state| state.visible)
+    .map(|state| {
+        let bounds = state.bounds;
+        (
+            bounds.origin.x.0,
+            bounds.origin.y.0,
+            bounds.size.width.0,
+            bounds.size.height.0,
+        )
+    })
+    .collect()
+}
+
 fn pump(s: &Rc<State>) {
     let enabled = s.pet.get_untracked();
 
@@ -542,6 +577,33 @@ fn pump(s: &Rc<State>) {
 
         if pending {
             log::info!("前台换了别的程序，收起面板");
+            s.commit_name();
+            s.shown_at.set(None);
+
+            if let Some(panel) = s.panel.borrow().as_ref() {
+                panel.hide();
+            }
+        }
+    }
+
+    // macOS：上面那条在这儿用不了——菜单栏 App 永远不会成为前台，用户点自己的
+    // 面板时前台也还是别的程序，照它判会一开面板就收起来。而 AppKit 又从不把
+    // 后台 App 的窗口当 key window，`on_focus_change` 收不到「点了别处」，
+    // 结果钉住与不钉住一模一样。只能自己采样全局左键：在自有窗口之外按下并抬起。
+    #[cfg(target_os = "macos")]
+    if !s.pinned.get_untracked()
+        && !s.file_picking.get()
+        && s.panel
+            .borrow()
+            .as_ref()
+            .is_some_and(|panel| panel.state().is_some_and(|state| state.visible))
+    {
+        let rects = own_rects(s);
+        // 没有 shown_at（异常状态）就当刚刚才出现，宁可漏收一次
+        let shown = s.shown_at.get().unwrap_or_else(std::time::Instant::now);
+
+        if overlay::outside_click(&rects, shown) {
+            log::info!("点到面板外，收起");
             s.commit_name();
             s.shown_at.set(None);
 
