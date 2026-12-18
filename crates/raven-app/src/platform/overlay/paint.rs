@@ -76,6 +76,8 @@ pub struct Ring {
 pub struct Peer {
     pub initial: String,
     pub online: bool,
+    /// 对方的内置头像编号（1..=20）；0 = 没有图片头像，只画首字符
+    pub avatar: u8,
 }
 
 /// 按场景光栅化一帧。`scale` 是设备像素比，位图边长 = 逻辑边长 × scale。
@@ -151,7 +153,9 @@ pub fn pass_through(alpha: u8) -> bool {
     alpha < PASS_THROUGH_ALPHA
 }
 
-/// 环形里第 `index` 个头像的圆心（逻辑坐标）
+/// 环形里第 `index` 个头像的圆心（逻辑坐标）。
+/// 排列保持原来的圆周：第 1 个在正上方，之后顺时针依次排开；
+/// 下标越小优先级越高，所以最近联系的人排在最上面。
 pub fn avatar_center(index: usize, count: usize) -> (f32, f32) {
     let count = count.max(1) as f32;
     let angle = -std::f32::consts::FRAC_PI_2 + index as f32 * TAU / count;
@@ -185,6 +189,29 @@ pub fn is_click(from: (f32, f32), to: (f32, f32)) -> bool {
 
 /* ---------- 环形 ---------- */
 
+/// 头像图片上首字符的白色半透明底：透明度压低，让底图透出来
+const INITIAL_VEIL: gfx::Rgba = (255, 255, 255, 88);
+/// 白色底上的首字符用深色，保证在浅色底图上仍然清晰
+const INITIAL_INK: (u8, u8, u8) = (20, 23, 30);
+
+/// 环形头像底图：把对方的内置头像图片按圆盘大小铺底（图片本身是圆形带透明角）
+fn draw_avatar_image(pixmap: &mut Pixmap, cx: f32, cy: f32, id: u8, scale: f32) {
+    let pixels = (AVATAR * scale).round().max(1.0) as u32;
+    let rgba = crate::avatar::premultiplied(id, pixels);
+
+    let Some(source) = tiny_skia::PixmapRef::from_bytes(&rgba, pixels, pixels) else {
+        return;
+    };
+
+    let left = ((cx - AVATAR / 2.0) * scale).round() as i32;
+    let top = ((cy - AVATAR / 2.0) * scale).round() as i32;
+
+    let mut paint = tiny_skia::PixmapPaint::default();
+    paint.quality = tiny_skia::FilterQuality::Bilinear;
+
+    pixmap.draw_pixmap(left, top, source, &paint, Transform::identity(), None);
+}
+
 fn draw_ring(pixmap: &mut Pixmap, ring: &Ring, scale: f32) {
     let count = ring.peers.len();
     let transform = Transform::from_scale(scale, scale);
@@ -192,9 +219,19 @@ fn draw_ring(pixmap: &mut Pixmap, ring: &Ring, scale: f32) {
 
     for (index, peer) in ring.peers.iter().enumerate() {
         let (cx, cy) = avatar_center(index, count);
+        // 首字符颜色：有头像图片时用深色配白色半透明底；无图片时沿用深色盘配白字
+        let mut ink = (255, 255, 255);
 
-        // 深色玻璃底盘：桌面壁纸再花也不会吃掉首字符
-        gfx::fill(pixmap, &gfx::circle(cx, cy, radius), (20, 23, 30, 236), transform);
+        if peer.avatar > 0 {
+            // 实际头像图片铺底，再叠一层低不透明度白色底托住首字符，底图仍然可见
+            draw_avatar_image(pixmap, cx, cy, peer.avatar, scale);
+            gfx::fill(pixmap, &gfx::circle(cx, cy, radius), INITIAL_VEIL, transform);
+            ink = INITIAL_INK;
+        } else {
+            // 深色玻璃底盘：桌面壁纸再花也不会吃掉首字符
+            gfx::fill(pixmap, &gfx::circle(cx, cy, radius), (20, 23, 30, 236), transform);
+        }
+
         gfx::stroke(
             pixmap,
             &gfx::circle(cx, cy, radius - 0.8),
@@ -203,7 +240,7 @@ fn draw_ring(pixmap: &mut Pixmap, ring: &Ring, scale: f32) {
             transform,
         );
 
-        super::text::draw(pixmap, &peer.initial, cx * scale, cy * scale, 18.0 * scale);
+        super::text::draw(pixmap, &peer.initial, cx * scale, cy * scale, 18.0 * scale, ink);
 
         // 拖文件悬停：亮绿色框线亮起
         if ring.hover == Some(index) {
@@ -688,6 +725,7 @@ mod tests {
                     .map(|index| Peer {
                         initial: format!("{index}"),
                         online: true,
+                        avatar: 0,
                     })
                     .collect(),
                 hover: None,
@@ -813,6 +851,7 @@ mod tests {
                 peers: vec![Peer {
                     initial: "很".into(),
                     online: true,
+                    avatar: 0,
                 }],
                 hover: None,
             }),
@@ -824,6 +863,114 @@ mod tests {
         let alpha = pixmap.pixel(cx as u32, cy as u32).unwrap().alpha();
 
         assert!(alpha > 200, "头像底盘应当可见，实际 alpha={alpha}");
+    }
+
+    #[test]
+    fn ring_avatar_layers_image_under_initial() {
+        let ring_with = |avatar: u8| Scene {
+            ring: Some(Ring {
+                peers: vec![Peer {
+                    initial: "大".into(),
+                    online: false,
+                    avatar,
+                }],
+                hover: None,
+            }),
+            ..Scene::default()
+        };
+        let plain = render(&ring_with(0), 1.0);
+        let image = render(&ring_with(1), 1.0);
+        let (cx, cy) = avatar_center(0, 1);
+
+        // 圆盘内避开首字符的环带：有头像图片铺底时，颜色应与纯色底盘明显不同
+        let mut diff = 0;
+
+        for dy in -20..=20 {
+            for dx in -20..=20 {
+                let distance = ((dx * dx + dy * dy) as f32).sqrt();
+
+                if !(14.0..=20.0).contains(&distance) {
+                    continue;
+                }
+
+                let x = (cx as i32 + dx) as u32;
+                let y = (cy as i32 + dy) as u32;
+                let plain_px = plain.pixel(x, y).unwrap();
+                let image_px = image.pixel(x, y).unwrap();
+
+                if (plain_px.red(), plain_px.green(), plain_px.blue())
+                    != (image_px.red(), image_px.green(), image_px.blue())
+                {
+                    diff += 1;
+                }
+            }
+        }
+
+        assert!(diff > 50, "头像图片应垫在首字符下层透出来，实际差异像素 {diff}");
+
+        // 内置头像是圆形图标：圆盘外角仍应透明
+        let corner = image.pixel((cx - 21.0) as u32, (cy - 21.0) as u32).unwrap();
+        assert!(corner.alpha() <= 1, "头像图片四角应透明，实际 alpha={}", corner.alpha());
+    }
+
+    #[test]
+    fn initial_veil_is_white_and_lets_avatar_through() {
+        // 低不透明度白色底 + 深色首字符；底图仍要透出来
+        assert_eq!((INITIAL_VEIL.0, INITIAL_VEIL.1, INITIAL_VEIL.2), (255, 255, 255));
+        assert!(INITIAL_VEIL.3 > 0 && INITIAL_VEIL.3 < 128);
+        assert!(INITIAL_INK.0 < 80 && INITIAL_INK.1 < 80 && INITIAL_INK.2 < 80);
+
+        let ring = Scene {
+            ring: Some(Ring {
+                peers: vec![Peer {
+                    initial: "大".into(),
+                    online: false,
+                    avatar: 1,
+                }],
+                hover: None,
+            }),
+            ..Scene::default()
+        };
+        let pixmap = render(&ring, 1.0);
+        let raw = crate::avatar::premultiplied(1, AVATAR.round() as u32);
+        let (cx, cy) = avatar_center(0, 1);
+        let left = (cx - AVATAR / 2.0).round() as i32;
+        let top = (cy - AVATAR / 2.0).round() as i32;
+        let mut brightened = false;
+
+        for dy in -20..=20 {
+            for dx in -20..=20 {
+                let distance = ((dx * dx + dy * dy) as f32).sqrt();
+
+                if !(14.0..=20.0).contains(&distance) {
+                    continue;
+                }
+
+                let sx = cx as i32 + dx - left;
+                let sy = cy as i32 + dy - top;
+
+                if sx < 0 || sy < 0 || sx >= AVATAR as i32 || sy >= AVATAR as i32 {
+                    continue;
+                }
+
+                let index = ((sy as usize * AVATAR as usize + sx as usize) * 4);
+
+                if raw[index + 3] < 200 {
+                    continue;
+                }
+
+                let pixel = pixmap
+                    .pixel((cx as i32 + dx) as u32, (cy as i32 + dy) as u32)
+                    .unwrap();
+                assert!(pixel.alpha() > 200, "头像圆盘应保持不透明");
+
+                if pixel.red() as i32 > raw[index] as i32 + 10 {
+                    brightened = true;
+                }
+            }
+        }
+
+        assert!(brightened, "白色半透明底应提亮头像图片而不是遮住它");
     }
 
     #[test]
@@ -863,6 +1010,26 @@ mod tests {
         let (x, y) = avatar_center(1, 4);
         assert_eq!(avatar_hit(4, x, y), Some(1), "点中第二个头像");
         assert_eq!(avatar_hit(4, 170.0, 170.0), None, "中心是宠物，不是头像");
+    }
+
+    #[test]
+    fn ring_layout_keeps_circle_with_top_priority() {
+        let (cx, cy) = (RING / 2.0, RING / 2.0);
+        let points: Vec<(f32, f32)> = (0..6).map(|index| avatar_center(index, 6)).collect();
+
+        // 排列仍是圆周：所有头像都落在 ORBIT 半径上
+        for (x, y) in &points {
+            let distance = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+            assert!((distance - ORBIT).abs() < 0.01, "头像应落在圆周上");
+        }
+
+        // 优先级从上往下：第 1 个在正上方，之后顺时针依次经过右上、右下、正下、左下、左上
+        assert!((points[0].0 - cx).abs() < 0.01 && points[0].1 < cy, "第 1 个在正上方");
+        assert!(points[1].0 > cx && points[1].1 < cy, "第 2 个在右上");
+        assert!(points[2].0 > cx && points[2].1 > cy, "第 3 个在右下");
+        assert!((points[3].0 - cx).abs() < 0.01 && points[3].1 > cy, "第 4 个在正下");
+        assert!(points[4].0 < cx && points[4].1 > cy, "第 5 个在左下");
+        assert!(points[5].0 < cx && points[5].1 < cy, "第 6 个在左上");
     }
 
     #[test]

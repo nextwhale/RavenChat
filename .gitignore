@@ -7,5 +7,12 @@ Cargo.lock
 
 .screenshots/
 
-# nshm（鸿蒙）打包链的生成物
+# agents
+.claude
+.codex
+.workbuddy-ai
+.trae
+
+
+# nshm（HarmoneyOS）build cache
 .nsh/

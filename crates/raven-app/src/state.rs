@@ -111,6 +111,8 @@ pub const IMAGE_MAX_BYTES: u64 = 3 * 1024 * 1024;
 pub const IMAGE_MAX_COUNT: usize = 10;
 /// 撤回时限：发出后 3 分钟内才能撤回
 pub const RECALL_WINDOW: std::time::Duration = std::time::Duration::from_secs(180);
+/// 点开在线联系人主动同步名片的最小间隔：距上次同步不到这个时间就不重复请求
+const PEER_SYNC_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// 解码好的缩略图：原始尺寸 + 縮到最长边 `side` 内的 RGBA 像素
 #[derive(Debug, Clone, PartialEq)]
@@ -213,6 +215,8 @@ pub struct State {
     name_draft: RefCell<Option<String>>,
     /// 局域网发现（UDP 广播）；端口被占时为 None，界面只显示空列表
     discovery: Option<raven_core::discovery::Discovery>,
+    /// 每个联系人最近一次点开会话主动同步名片的时刻（10s 内不重复请求）
+    peer_synced_at: RefCell<HashMap<String, std::time::Instant>>,
     /// 收件箱：手机/别的设备发来的文字与文件（后台线程写）
     inbox: raven_core::transfer::Inbox,
     /// 界面上的收件列表（最新在前）
@@ -597,6 +601,7 @@ impl State {
             shown_at: Cell::new(None),
             name_draft: RefCell::new(None),
             discovery,
+            peer_synced_at: RefCell::new(HashMap::new()),
             inbox,
             received: signal(Vec::new()),
             offers,
@@ -656,7 +661,7 @@ impl State {
         // 离线时仍能显示最新的名字与头像；不做即时推送。
         self.sync_contact_identity(&peers);
 
-        // 正在聊天的对端走单播名片心跳保持 2s 新鲜（网页设备没有自己的 ip，走宿主 hello）
+        // 正在聊天的对端走单播名片心跳保持 5s 新鲜（网页设备没有自己的 ip，走宿主 hello）
         let chat_ip = self.active.get_untracked().and_then(|id| {
             peers
                 .iter()
@@ -963,12 +968,54 @@ impl State {
         self.mark_viewed(device_id);
         self.mark_inbox_seen();
 
+        // 在线联系人：准备对话前主动要一次对方最新广播，回包后同步到本机状态
+        self.query_online_peer(device_id);
+
         // 会话列表上这个人的未读红点清零
         let mut counts = self.unread_by.get_untracked();
 
         if counts.remove(device_id).is_some() {
             self.unread_by.set(counts);
         }
+    }
+
+    /// 点开在线联系人准备对话：主动向对方要一次最新名片（广播内容）。
+    /// 请求前先看最近一次同步时间：不到 10s 就不再重复请求；
+    /// 回包由发现线程写进在线表，这里补一次提前刷新，把最新名字/头像同步到
+    /// 发现表信号与本地联系人（收藏 + 聊天联系人）。
+    fn query_online_peer(&self, device_id: &str) {
+        let Some(discovery) = self.discovery.as_ref() else {
+            return;
+        };
+        let Some(peer) = self
+            .peers
+            .get_untracked()
+            .into_iter()
+            .find(|peer| peer.id == device_id && peer.online)
+        else {
+            return;
+        };
+        let Ok(ip) = peer.ip.parse::<std::net::Ipv4Addr>() else {
+            return;
+        };
+
+        // 最近一次同步距今不到 10s：跳过本次请求
+        let now = std::time::Instant::now();
+        if !peer_sync_due(self.peer_synced_at.borrow().get(device_id).copied(), now) {
+            return;
+        }
+
+        if !discovery.query_peer(ip) {
+            return;
+        }
+
+        self.peer_synced_at.borrow_mut().insert(device_id.to_owned(), now);
+
+        // 对方通常几十毫秒内回包：提前刷新一次，不用等 500ms 泵
+        let state = crate::state::state();
+        nsh_core::element::set_timeout(std::time::Duration::from_millis(250), move || {
+            state.refresh_peers();
+        });
     }
 
     /// 关闭会话回到列表
@@ -2322,6 +2369,7 @@ impl State {
     /// 「在线设备 + 最近聊过的联系人」组合，最多 `RING_MAX`（7）个。
     /// 单击宠物展开的环形与拖文件时的环形共用这一份列表，
     /// 让用户点开就是最近可能要联系的人，而不是只显示当前广播到的设备。
+    /// 最终按最近联系时间倒序（越近越靠前，没聊过的排最后），环形按顺序由上往下排。
     pub fn ring_devices(&self) -> Vec<Device> {
         let mut devices: Vec<Device> = self
             .peers
@@ -2329,11 +2377,12 @@ impl State {
             .into_iter()
             .filter(|device| device.online)
             .collect();
-        let mut recent = self.chat_contacts.get_untracked();
+        let chats = self.chat_contacts.get_untracked();
+        let mut recent = chats.clone();
         recent.sort_by_key(|chat| std::cmp::Reverse(chat.chat_at));
 
         // 在线不够时补最近聊过的（离线也要能选，发送方不拦）
-        for chat in recent {
+        for chat in &recent {
             if devices.len() >= crate::platform::overlay::RING_MAX {
                 break;
             }
@@ -2349,7 +2398,7 @@ impl State {
             };
 
             devices.push(Device {
-                id: chat.peer_id,
+                id: chat.peer_id.clone(),
                 name,
                 platform: Platform::from_key(&chat.platform),
                 ip: String::new(),
@@ -2363,6 +2412,7 @@ impl State {
         }
 
         devices.truncate(crate::platform::overlay::RING_MAX);
+        sort_ring_devices(&mut devices, &self.history.borrow(), &chats);
         devices
     }
 
@@ -2930,6 +2980,59 @@ pub(crate) fn last_contact_at(
         .and_then(|lines| lines.last().map(|line| line.at))
 }
 
+/// 联系人的最近联系时刻：优先取会话记录里的最后一条消息，
+/// 会话记录不可用时退回持久化的 `chat_at`（Unix 秒）
+fn last_contact_instant(
+    history: &HashMap<String, Vec<ChatLine>>,
+    chats: &[ChatContact],
+    id: &str,
+) -> Option<std::time::Instant> {
+    if let Some(at) = last_contact_at(history, id) {
+        return Some(at);
+    }
+
+    let chat_at = chats.iter().find(|chat| chat.peer_id == id)?.chat_at;
+    if chat_at == 0 {
+        return None;
+    }
+
+    let now_wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let ago = now_wall.saturating_sub(chat_at);
+
+    std::time::Instant::now().checked_sub(std::time::Duration::from_secs(ago))
+}
+
+/// 环形联系人排序：最近联系时间倒序（越近越靠前），没聊过的排最后；
+/// 同一时刻在线的排前面，再按名字兜底保证顺序稳定
+fn sort_ring_devices(
+    devices: &mut [Device],
+    history: &HashMap<String, Vec<ChatLine>>,
+    chats: &[ChatContact],
+) {
+    devices.sort_by(|a, b| {
+        let key = |device: &Device| {
+            let at = last_contact_instant(history, chats, &device.id);
+
+            (
+                at.is_none(),
+                std::cmp::Reverse(at),
+                !device.online,
+                device.name.clone(),
+            )
+        };
+
+        key(a).cmp(&key(b))
+    });
+}
+
+/// 点开在线联系人主动同步是否到点：从未同步过、或距上次同步已满 10s
+fn peer_sync_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= PEER_SYNC_EVERY)
+}
+
 fn is_favorite(favorites: &[raven_core::contacts::Contact], id: &str) -> bool {
     favorites.iter().any(|contact| contact.peer_id == id)
 }
@@ -3128,6 +3231,32 @@ mod tests {
         }
     }
 
+    fn line_at(at: Instant) -> ChatLine {
+        ChatLine {
+            outgoing: false,
+            text: String::new(),
+            at,
+            id: 0,
+            status: LineStatus::Sent,
+            mid: String::new(),
+            file: None,
+            img: None,
+            reply: None,
+            viewed_at: 0,
+            recalled: false,
+        }
+    }
+
+    fn chat(id: &str, chat_at: u64) -> ChatContact {
+        ChatContact {
+            peer_id: id.to_owned(),
+            name: id.to_owned(),
+            avatar: 0,
+            platform: "windows".to_owned(),
+            chat_at,
+        }
+    }
+
     #[test]
     fn conversations_are_sorted_newest_first() {
         let now = Instant::now();
@@ -3252,6 +3381,44 @@ mod tests {
 
         // 会话列表只剩占位文案，原文不再露出
         assert_eq!(preview_of(&line, Lang::ZhHans), "撤回了一条消息");
+    }
+
+    #[test]
+    fn ring_devices_sort_by_recent_contact_desc() {
+        let now = Instant::now();
+        let mut history = HashMap::new();
+        history.insert(
+            "second".to_owned(),
+            vec![line_at(now - Duration::from_secs(60))],
+        );
+        history.insert(
+            "first".to_owned(),
+            vec![line_at(now - Duration::from_secs(5))],
+        );
+        let chats = vec![chat("second", 100), chat("first", 200)];
+
+        let mut devices = vec![
+            device("never-online", true),
+            device("second", true),
+            device("first", true),
+            device("never-chat", true),
+        ];
+
+        sort_ring_devices(&mut devices, &history, &chats);
+        let ids: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
+
+        // 最近联系的在最前，其次按时间倒序；没聊过的排最后（在线的靠前、按名字）
+        assert_eq!(ids, vec!["first", "second", "never-chat", "never-online"]);
+    }
+
+    #[test]
+    fn peer_sync_is_throttled_to_ten_seconds() {
+        let now = Instant::now();
+
+        assert!(peer_sync_due(None, now));
+        assert!(!peer_sync_due(Some(now), now));
+        assert!(!peer_sync_due(Some(now), now + Duration::from_secs(9)));
+        assert!(peer_sync_due(Some(now), now + PEER_SYNC_EVERY));
     }
 
     #[test]
