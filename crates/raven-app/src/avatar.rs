@@ -62,6 +62,35 @@ pub fn element(id: u8, side: f32) -> impl IntoElement {
 thread_local! {
     /// 同一编号、同一尺寸只解码一次
     static CACHE: RefCell<HashMap<(u8, u32), Arc<[u8]>>> = RefCell::new(HashMap::new());
+    /// 预乘 alpha 版本：给软件光栅化（桌宠环形头像底图）直接喂给 tiny-skia
+    static PREMUL: RefCell<HashMap<(u8, u32), Arc<[u8]>>> = RefCell::new(HashMap::new());
+}
+
+/// 编号 `id`（1..=COUNT）的预乘 RGBA 位图，`side` 为像素边长。
+/// 分层窗口没有硬件合成，tiny-skia 需要预乘 alpha 的像素。
+pub(crate) fn premultiplied(id: u8, side: u32) -> Arc<[u8]> {
+    PREMUL.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry((id, side))
+            .or_insert_with(|| Arc::from(premultiply(&bitmap(id, side))))
+            .clone()
+    })
+}
+
+fn premultiply(rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len());
+
+    for pixel in rgba.chunks_exact(4) {
+        let alpha = pixel[3] as u32;
+
+        out.push(((pixel[0] as u32 * alpha + 127) / 255) as u8);
+        out.push(((pixel[1] as u32 * alpha + 127) / 255) as u8);
+        out.push(((pixel[2] as u32 * alpha + 127) / 255) as u8);
+        out.push(pixel[3]);
+    }
+
+    out
 }
 
 fn bitmap(id: u8, pixels: u32) -> Arc<[u8]> {
@@ -94,6 +123,25 @@ fn raster(id: u8, side: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn premultiplied_bitmap_is_premultiplied_and_round() {
+        for id in 1..=COUNT {
+            let data = premultiplied(id, 96);
+
+            assert_eq!(data.len(), 96 * 96 * 4);
+            assert!(
+                data.chunks_exact(4)
+                    .all(|px| px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]),
+                "头像 {id} 没有预乘 alpha"
+            );
+
+            // 圆形图标：四角透明，垫进环形圆盘不会露出方角
+            for (x, y) in [(0usize, 0usize), (95, 0), (0, 95), (95, 95)] {
+                assert_eq!(data[(y * 96 + x) * 4 + 3], 0, "头像 {id} 的角应透明");
+            }
+        }
+    }
 
     #[test]
     fn all_avatars_decode_with_distinct_ink() {

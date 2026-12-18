@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 pub const PROTO_VERSION: u16 = 1;
 /// 发现用的 UDP 端口（局域网广播）
 pub const DISCOVER_PORT: u16 = 53316;
-/// 广播间隔（秒）
-pub const ANNOUNCE_SECS: u64 = 2;
-/// 多久没收到广播就算离线（秒）
-pub const EXPIRE_SECS: u64 = 7;
+/// 广播间隔（秒）：在线状态、昵称、头像等名片信息统一按这个节奏刷新
+pub const ANNOUNCE_SECS: u64 = 5;
+/// 多久没收到广播就算离线（秒）：广播间隔的 3 倍，容忍丢一两次包
+pub const EXPIRE_SECS: u64 = 15;
 
 /// 宿主电脑替它捎带广播的网页设备（手机浏览器扫码接入）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +46,8 @@ pub enum Message {
     },
     /// 先走了，别等超时
     Bye { version: u16, id: String },
+    /// 请对方立刻回一张名片：点开在线联系人准备对话时主动拉一次最新广播
+    Query { version: u16, id: String },
 }
 
 /// `skip_serializing_if` 用的 0 值判断
@@ -111,6 +113,14 @@ impl Message {
         }
     }
 
+    /// 主动查询对方的最新名片（对方收到后立刻回一张 Announce）
+    pub fn query(id: &str) -> Self {
+        Self::Query {
+            version: PROTO_VERSION,
+            id: id.to_owned(),
+        }
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).unwrap_or_default()
     }
@@ -166,6 +176,13 @@ mod tests {
     #[test]
     fn bye_roundtrip() {
         let message = Message::bye("abc");
+
+        assert_eq!(Message::from_bytes(&message.to_bytes()), Some(message));
+    }
+
+    #[test]
+    fn query_roundtrip() {
+        let message = Message::query("abc");
 
         assert_eq!(Message::from_bytes(&message.to_bytes()), Some(message));
     }

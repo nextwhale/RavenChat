@@ -716,6 +716,7 @@ fn discs(devices: &[Device]) -> Vec<Peer> {
                 .map(String::from)
                 .unwrap_or_default(),
             online: peer.online,
+            avatar: peer.avatar,
         })
         .collect()
 }

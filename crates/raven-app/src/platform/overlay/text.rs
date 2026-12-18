@@ -39,8 +39,15 @@ fn font_bytes() -> Option<&'static Vec<u8>> {
     BYTES.as_ref()
 }
 
-/// 把 `text` 的第一个字符画在 (cx, cy) 的**中心**（设备像素）
-pub fn draw(pixmap: &mut Pixmap, text: &str, cx: f32, cy: f32, size: f32) {
+/// 把 `text` 的第一个字符按指定颜色画在 (cx, cy) 的**中心**（设备像素）
+pub fn draw(
+    pixmap: &mut Pixmap,
+    text: &str,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    color: (u8, u8, u8),
+) {
     let Some(bytes) = font_bytes() else {
         return;
     };
@@ -77,7 +84,7 @@ pub fn draw(pixmap: &mut Pixmap, text: &str, cx: f32, cy: f32, size: f32) {
         placement.height,
         left.round() as i32,
         top.round() as i32,
-        (255, 255, 255),
+        color,
     );
 }
 

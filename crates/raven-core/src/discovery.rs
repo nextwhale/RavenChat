@@ -1,7 +1,7 @@
 //! 局域网发现：UDP 广播「我在这」，收别人的广播维护在线表。
 //!
-//! 没有中心服务器：每台机器每 2 秒往广播地址喊一次自己的名字，
-//! 收到别人的就记一行，7 秒没动静算离线；正常退出时补一条 `Bye`。
+//! 没有中心服务器：每台机器每 5 秒往广播地址喊一次自己的名字（连同头像等名片信息），
+//! 收到别人的就记一行，15 秒没动静算离线；正常退出时补一条 `Bye`。
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -21,10 +21,10 @@ const POLL: Duration = Duration::from_millis(100);
 const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(239, 77, 78, 69);
 /// 选中网段的单播扫描周期
 const SWEEP_SECS: u64 = 60;
-/// 活跃会话对端的单播名片心跳
-const PING_SECS: u64 = 2;
-/// 广播分档：在线 ≤100 台 2s / ≤500 台 5s / 更多 10s（只影响在线显示新鲜度，不影响收发）
-const TIERS: [(usize, u64); 3] = [(100, 2), (500, 5), (usize::MAX, 10)];
+/// 活跃会话对端的单播名片心跳（与广播同一份名片，节奏保持一致）
+const PING_SECS: u64 = 5;
+/// 广播分档：在线 ≤100 台 5s / ≤500 台 10s / 更多 15s（只影响名片刷新新鲜度，不影响收发）
+const TIERS: [(usize, u64); 3] = [(100, 5), (500, 10), (usize::MAX, 15)];
 
 /// 网上一台设备（对界面而言的一个联系人）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +76,7 @@ struct Inner {
     sweep_due: AtomicBool,
     /// 当前广播间隔（按在线规模分档，run 线程写、peers() 读）
     announce_secs: AtomicU64,
-    /// 正在聊天的对端 ip：单播名片心跳保持 2s 新鲜
+    /// 正在聊天的对端 ip：单播名片心跳保持 5s 新鲜
     active_chat: Mutex<Option<Ipv4Addr>>,
     stop: AtomicBool,
 }
@@ -84,6 +84,8 @@ struct Inner {
 #[derive(Clone)]
 pub struct Discovery {
     inner: Arc<Inner>,
+    /// 独立句柄：点开在线联系人时直接单播名片查询，不用等发现线程下一轮轮询
+    sender: Arc<UdpSocket>,
 }
 
 impl Discovery {
@@ -110,6 +112,16 @@ impl Discovery {
     /// 本机名片包（探段验证用：对选中网段单播，等对端回话）
     pub fn announce_packet(&self) -> Option<Vec<u8>> {
         announce_bytes(&self.inner)
+    }
+
+    /// 主动向某个在线对端要一次最新广播：单播一条 Query，对方收到后立刻回一张名片，
+    /// 回包由发现线程照常写进在线表。返回是否成功发出。
+    pub fn query_peer(&self, ip: Ipv4Addr) -> bool {
+        let Some(me) = self.inner.me() else {
+            return false;
+        };
+
+        send_query(&self.sender, &me.id, SocketAddr::from((ip, DISCOVER_PORT)))
     }
 }
 
@@ -225,6 +237,8 @@ impl Inner {
                     table.remove(&id);
                 }
             }
+            // 查询只由发现线程直接回一张名片，不进在线表
+            Message::Query { .. } => {}
         }
     }
 
@@ -273,6 +287,7 @@ impl Discovery {
         extra_subnets: Vec<String>,
     ) -> std::io::Result<Self> {
         let socket = bind()?;
+        let sender = Arc::new(socket.try_clone()?);
         let inner = Arc::new(Inner::new(Me {
             id: id.to_owned(),
             name: name.to_owned(),
@@ -294,7 +309,7 @@ impl Discovery {
             .name("raven-discovery".into())
             .spawn(move || run(socket, worker))?;
 
-        Ok(Self { inner })
+        Ok(Self { inner, sender })
     }
 
     /// 改名片：下一轮广播就带新名字
@@ -501,7 +516,7 @@ fn run(socket: UdpSocket, inner: Arc<Inner>) {
             swept_at = Some(Instant::now());
         }
 
-        // 活跃会话：对端单播名片心跳，双方在线状态保持 2s 新鲜（与分档无关）
+        // 活跃会话：对端单播名片心跳，双方在线状态保持 5s 新鲜（与分档无关）
         if last_ping.is_none_or(|at| at.elapsed().as_secs() >= PING_SECS) {
             let target = inner
                 .active_chat
@@ -519,16 +534,13 @@ fn run(socket: UdpSocket, inner: Arc<Inner>) {
         loop {
             match socket.recv_from(&mut buffer) {
                 Ok((len, from)) => {
+                    let packet = &buffer[..len];
+
+                    // 对端主动查询名片：立刻回一张，别等下一轮广播
+                    answer_query(&socket, &inner, packet, from);
                     // 跨网段单播探测来的 announce：回一份名片，对方才知道我们也在线
-                    maybe_reply(
-                        &socket,
-                        &inner,
-                        &buffer[..len],
-                        from,
-                        &own_nets,
-                        &mut replied_at,
-                    );
-                    inner.absorb(&buffer[..len], from);
+                    maybe_reply(&socket, &inner, packet, from, &own_nets, &mut replied_at);
+                    inner.absorb(packet, from);
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(_) => break,
@@ -538,7 +550,7 @@ fn run(socket: UdpSocket, inner: Arc<Inner>) {
         std::thread::sleep(POLL);
     }
 
-    // 主动离场，别让别人等 7 秒
+    // 主动离场，别让别人等超时
     if let Some(me) = inner.me() {
         let bytes = Message::bye(&me.id).to_bytes();
 
@@ -581,6 +593,37 @@ fn sweep(socket: &UdpSocket, bytes: &[u8], nets: &[u32]) -> usize {
     }
 
     sent
+}
+
+/// 单播一条名片查询给对端（主动拉取最新广播用）
+fn send_query(socket: &UdpSocket, me_id: &str, target: SocketAddr) -> bool {
+    let bytes = Message::query(me_id).to_bytes();
+
+    match socket.send_to(&bytes, target) {
+        Ok(_) => true,
+        Err(error) => {
+            log::debug!("名片查询发往 {target} 失败：{error}");
+            false
+        }
+    }
+}
+
+/// 收到名片查询（Query）时立刻单播回一张本机名片（含代播的网页设备），
+/// 让点开会话的一方马上同步到最新名字、头像与在线状态
+fn answer_query(socket: &UdpSocket, inner: &Arc<Inner>, bytes: &[u8], from: SocketAddr) {
+    let Some(Message::Query { version, .. }) = Message::from_bytes(bytes) else {
+        return;
+    };
+
+    if version != PROTO_VERSION {
+        return;
+    }
+
+    if let Some(reply) = announce_bytes(inner) {
+        if let Err(error) = socket.send_to(&reply, from) {
+            log::debug!("名片查询回复发往 {from} 失败：{error}");
+        }
+    }
 }
 
 /// 收到外网段的 announce 时回一张本机名片（按 ANNOUNCE_SECS 去抖，不刷屏）
@@ -740,6 +783,62 @@ mod tests {
         inner.absorb(&Message::bye("peer-1").to_bytes(), from());
 
         assert!(inner.peers().is_empty());
+    }
+
+    #[test]
+    fn query_is_not_absorbed_as_peer() {
+        let inner = inner();
+
+        inner.absorb(&Message::query("peer-1").to_bytes(), from());
+
+        assert!(inner.peers().is_empty());
+    }
+
+    #[test]
+    fn send_query_unicasts_query_packet() {
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+
+        assert!(send_query(&sender, "me", receiver.local_addr().unwrap()));
+
+        let mut buffer = [0u8; 512];
+        let (len, _) = receiver.recv_from(&mut buffer).unwrap();
+
+        assert_eq!(
+            Message::from_bytes(&buffer[..len]),
+            Some(Message::query("me"))
+        );
+    }
+
+    #[test]
+    fn answer_query_replies_with_own_announce() {
+        let state = Arc::new(inner());
+        let responder = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let asker = UdpSocket::bind("127.0.0.1:0").unwrap();
+        asker
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+
+        answer_query(
+            &responder,
+            &state,
+            &Message::query("peer-1").to_bytes(),
+            asker.local_addr().unwrap(),
+        );
+
+        let mut buffer = [0u8; 512];
+        let (len, _) = asker.recv_from(&mut buffer).unwrap();
+
+        match Message::from_bytes(&buffer[..len]) {
+            Some(Message::Announce { id, name, .. }) => {
+                assert_eq!(id, "me");
+                assert_eq!(name, "我");
+            }
+            other => panic!("unexpected reply: {other:?}"),
+        }
     }
 
     #[test]
