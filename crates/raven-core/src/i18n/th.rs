@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "ย้อนกลับ",
     action_send: "ส่ง",
     action_copy: "คัดลอก",
+    action_copy_path: "คัดลอกเส้นทาง",
+    action_copy_image: "คัดลอกภาพ",
     action_url_qr: "แปลง URL เป็น QR โค้ด",
     action_send_file: "ส่งไฟล์",
     action_screenshot: "ภาพหน้าจอ",

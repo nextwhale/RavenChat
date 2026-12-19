@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "Kembali",
     action_send: "Hantar",
     action_copy: "Salin",
+    action_copy_path: "Salin laluan",
+    action_copy_image: "Salin imej",
     action_url_qr: "Tukar URL ke QR",
     action_send_file: "Hantar fail",
     action_screenshot: "Tangkapan skrin",

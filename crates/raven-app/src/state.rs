@@ -219,6 +219,10 @@ pub struct State {
     pub tray_anchor: Cell<Option<(f32, f32, f32, f32)>>,
     /// 面板最近一次显示的时刻：刚弹出时的失焦事件要忽略
     pub shown_at: Cell<Option<std::time::Instant>>,
+    /// macOS：面板这次显示时的前台 App 标识。菜单栏 App 收不到 resignKey，
+    /// 失焦只能靠「前台换了 App」判断（Cmd+Tab、点别的窗口都算）
+    #[cfg(target_os = "macos")]
+    frontmost_at_show: RefCell<Option<String>>,
     /// 输入框里还没提交的昵称：逐字输入时不写设置、不广播信号
     name_draft: RefCell<Option<String>>,
     /// 局域网发现（UDP 广播）；端口被占时为 None，界面只显示空列表
@@ -611,6 +615,8 @@ impl State {
             panel_at: Cell::new(None),
             tray_anchor: Cell::new(None),
             shown_at: Cell::new(None),
+            #[cfg(target_os = "macos")]
+            frontmost_at_show: RefCell::new(None),
             name_draft: RefCell::new(None),
             discovery,
             peer_synced_at: RefCell::new(HashMap::new()),
@@ -1136,6 +1142,40 @@ impl State {
             selected
         };
 
+        drop(nsh_core::element::set_clipboard(text));
+    }
+
+    /// 右键「复制图片」：把消息图片写进系统剪贴板，可在本应用输入框和其它应用粘贴。
+    /// Windows 后端只收 PNG data: URI，所以先把非 PNG 统一重编码成 PNG。
+    pub fn copy_image(&self, path: &std::path::Path) -> bool {
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+
+        let png = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            bytes
+        } else {
+            let Ok(decoded) = image::load_from_memory(&bytes) else {
+                return false;
+            };
+            let mut out = Vec::new();
+            if decoded
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .is_err()
+            {
+                return false;
+            }
+            out
+        };
+
+        let uri = nsh_core::platform::clipboard::data_uri("image/png", &png);
+        nsh_core::element::set_clipboard_image(uri);
+        true
+    }
+
+    /// 右键「复制路径」：复制文件/图片消息落盘后的绝对路径
+    pub fn copy_path(&self, path: &std::path::Path) {
+        let text = path.to_string_lossy().into_owned();
         drop(nsh_core::element::set_clipboard(text));
     }
 
@@ -1833,6 +1873,28 @@ impl State {
     pub fn end_screenshot(&self) {
         self.screenshot_busy.set(false);
         self.file_picking.set(false);
+    }
+
+    /// 面板刚显示：记下时刻与当时的前台 App，作为失焦判断的基线
+    pub fn mark_shown(&self) {
+        self.shown_at.set(Some(std::time::Instant::now()));
+        #[cfg(target_os = "macos")]
+        {
+            *self.frontmost_at_show.borrow_mut() = crate::platform::foreground_app_id();
+        }
+    }
+
+    /// 前台 App 相对面板显示时是否已经换成「别的」App（macOS 菜单栏 App 的失焦信号）。
+    /// 基线在 focus 之前记录：如果面板让本 App 短暂成了前台，不算切走，否则会误收。
+    #[cfg(target_os = "macos")]
+    pub fn frontmost_changed(&self) -> bool {
+        let Some(base) = self.frontmost_at_show.borrow().clone() else {
+            return false;
+        };
+        let Some(now) = crate::platform::foreground_app_id() else {
+            return false;
+        };
+        now != base && crate::platform::foreground_is_other_process()
     }
 
     /// 聊天页输入区上方的一次性提示，2.6 秒后自动消失

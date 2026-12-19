@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "वापस",
     action_send: "भेजें",
     action_copy: "कॉपी करें",
+    action_copy_path: "पथ कॉपी करें",
+    action_copy_image: "छवि कॉपी करें",
     action_url_qr: "URL को QR कोड करें",
     action_send_file: "फ़ाइल भेजें",
     action_screenshot: "स्क्रीनशॉट",

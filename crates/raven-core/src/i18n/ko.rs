@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "뒤로",
     action_send: "보내기",
     action_copy: "복사",
+    action_copy_path: "경로 복사",
+    action_copy_image: "이미지 복사",
     action_url_qr: "URL을 QR 코드로",
     action_send_file: "파일 보내기",
     action_screenshot: "스크린샷",

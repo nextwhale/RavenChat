@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "Quay lại",
     action_send: "Gửi",
     action_copy: "Sao chép",
+    action_copy_path: "Sao chép đường dẫn",
+    action_copy_image: "Sao chép hình ảnh",
     action_url_qr: "Chuyển URL sang mã QR",
     action_send_file: "Gửi tệp",
     action_screenshot: "Chụp màn hình",

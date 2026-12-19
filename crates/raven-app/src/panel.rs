@@ -1125,11 +1125,31 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
 
                 let mut items = Vec::new();
 
-                // 第一组：复制（有文字才有）/ 二维码（有链接才有）/ 回复
+                // 第一组：复制（文字/图片/文件路径）/ 二维码（有链接才有）/ 回复
                 if !menu_line.text.is_empty() {
                     items.push(
                         MenuItem::new(t.action_copy).on_select(move || copy_state.copy_text(&copy_text)),
                     );
+                }
+
+                // 图片消息：复制位图到系统剪贴板，本应用输入框和其它应用都能粘贴。
+                // 自己发的和别人发的图片都按同一份落盘路径处理，能力一致。
+                if let Some(img_path) = menu_line.img.clone() {
+                    let img_state = menu_state.clone();
+                    items.push(MenuItem::new(t.action_copy_image).on_select(move || {
+                        img_state.copy_image(&img_path);
+                    }));
+                }
+
+                // 文件消息：复制文件落盘后的绝对路径，方便粘到别处打开
+                if menu_line.img.is_none() {
+                    if let Some((_, path)) = menu_line.file.as_ref() {
+                        let path_state = menu_state.clone();
+                        let path_value = path.clone();
+                        items.push(MenuItem::new(t.action_copy_path).on_select(move || {
+                            path_state.copy_path(&path_value);
+                        }));
+                    }
                 }
 
                 // 选中文字里有链接就转它，没选中才看整条消息

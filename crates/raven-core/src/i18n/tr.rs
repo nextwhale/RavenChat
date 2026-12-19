@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "Geri",
     action_send: "Gönder",
     action_copy: "Kopyala",
+    action_copy_path: "Yolu kopyala",
+    action_copy_image: "Görüntüyü kopyala",
     action_url_qr: "URL'yi QR koda çevir",
     action_send_file: "Dosya gönder",
     action_screenshot: "Ekran görüntüsü",

@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "返回",
     action_send: "发送",
     action_copy: "复制",
+    action_copy_path: "复制路径",
+    action_copy_image: "复制图片",
     action_url_qr: "URL转二维码",
     action_send_file: "发送文件",
     action_screenshot: "截图",

@@ -89,6 +89,8 @@ tr_fields!(
     action_back,
     action_send,
     action_copy,
+    action_copy_path,
+    action_copy_image,
     action_url_qr,
     action_send_file,
     action_screenshot,

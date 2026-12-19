@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "戻る",
     action_send: "送信",
     action_copy: "コピー",
+    action_copy_path: "パスをコピー",
+    action_copy_image: "画像をコピー",
     action_url_qr: "URLをQRコードに",
     action_send_file: "ファイルを送信",
     action_screenshot: "スクリーンショット",

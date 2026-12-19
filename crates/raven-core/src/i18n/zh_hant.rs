@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "返回",
     action_send: "傳送",
     action_copy: "複製",
+    action_copy_path: "複製路徑",
+    action_copy_image: "複製圖片",
     action_url_qr: "URL轉二維碼",
     action_send_file: "傳送檔案",
     action_screenshot: "截圖",

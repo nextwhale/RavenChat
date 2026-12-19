@@ -28,42 +28,49 @@ pub fn foreground_is_other_process() -> bool {
     }
 }
 
+/// 前台 App 的稳定标识：优先 bundleIdentifier，没有就用 localizedName。
+///
+/// 调用点在引擎线程（pump 每帧），不能要求主线程；NSWorkspace 的这几个
+/// 类方法与 NSRunningApplication 的只读属性都是线程安全的。直接用 objc
+/// 消息，避开 objc2-app-kit 对 MainThreadMarker 的约束。
 #[cfg(target_os = "macos")]
-pub fn foreground_is_other_process() -> bool {
+pub fn foreground_app_id() -> Option<String> {
     use nsh_platform_macos::objc2::{msg_send, runtime::AnyClass, runtime::AnyObject};
 
-    // 调用点在引擎线程（set_pinned / pump），不能要求主线程；
-    // `+[NSWorkspace sharedWorkspace]` 与 `frontmostApplication` 都是线程安全的。
-    // 直接用 objc 消息，避开 objc2-app-kit 对 MainThreadMarker 的约束。
     // SAFETY: NSWorkspace 是 AppKit 公开的线程安全 API。
     unsafe {
         let Some(cls) = AnyClass::get(c"NSWorkspace") else {
-            return false;
+            return None;
         };
         let workspace: *mut AnyObject = msg_send![cls, sharedWorkspace];
 
         if workspace.is_null() {
-            return false;
+            return None;
         }
 
         let front: *mut AnyObject = msg_send![workspace, frontmostApplication];
 
         if front.is_null() {
-            return false;
+            return None;
         }
 
         let id: *mut AnyObject = msg_send![front, bundleIdentifier];
 
-        if id.is_null() {
-            // 没有 bundle id（开发运行）：比进程名
-            let name: *mut AnyObject = msg_send![front, localizedName];
-            let name = ns_string(name);
-
-            return name.as_deref() != Some("RavenChat");
+        if let Some(id) = ns_string(id) {
+            return Some(id);
         }
 
-        ns_string(id).as_deref() != Some(APP_ID)
+        // 没有 bundle id（开发运行）：退回进程名
+        let name: *mut AnyObject = msg_send![front, localizedName];
+        ns_string(name)
     }
+}
+
+#[cfg(target_os = "macos")]
+pub fn foreground_is_other_process() -> bool {
+    foreground_app_id()
+        .as_deref()
+        .is_some_and(|id| id != APP_ID && id != "RavenChat")
 }
 
 /// `NSString` 指针 → Rust `String`

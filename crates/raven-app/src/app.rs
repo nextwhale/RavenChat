@@ -156,7 +156,7 @@ fn show_panel(s: &Rc<State>) {
     if let Some(panel) = s.panel.borrow().clone() {
         let (x, y) = place(s, None);
         s.panel_at.set(Some((x, y)));
-        s.shown_at.set(Some(std::time::Instant::now()));
+        s.mark_shown();
         panel.set_bounds(frame(x, y));
         panel.show();
         panel.focus();
@@ -187,7 +187,7 @@ fn toggle_panel(s: &Rc<State>, anchor: Option<Bounds<Points>>) {
         if visible == Some(false) {
             let (x, y) = place(s, anchor);
             s.panel_at.set(Some((x, y)));
-            s.shown_at.set(Some(std::time::Instant::now()));
+            s.mark_shown();
             panel.set_bounds(frame(x, y));
             panel.show();
             panel.focus();
@@ -240,7 +240,7 @@ fn toggle_panel(s: &Rc<State>, anchor: Option<Bounds<Points>>) {
             });
 
             s.panel.replace(Some(panel.clone()));
-            s.shown_at.set(Some(std::time::Instant::now()));
+            s.mark_shown();
             // 新窗口带的是 Popup 默认的 Escape 关窗，按当前钉住状态盖掉
             s.sync_panel_escape();
             panel.focus();
@@ -583,8 +583,11 @@ fn pump(s: &Rc<State>) {
 
     // macOS：上面那条在这儿用不了——菜单栏 App 永远不会成为前台，用户点自己的
     // 面板时前台也还是别的程序，照它判会一开面板就收起来。而 AppKit 又从不把
-    // 后台 App 的窗口当 key window，`on_focus_change` 收不到「点了别处」，
-    // 结果钉住与不钉住一模一样。只能自己采样全局左键：在自有窗口之外按下并抬起。
+    // 后台 App 的窗口当 key window，`on_focus_change` 收不到「点了别处」。
+    // 于是用两个信号互补：
+    //   ① 采样全局左键，在自有窗口之外按下并抬起（点桌面/别的窗口）；
+    //   ② 前台 App 换了（Cmd+Tab、点别的 App 窗口），这种没有「面板外的点击」
+    //      可采，光靠 ① 会漏，正是「有时不失焦隐藏」的原因。
     #[cfg(target_os = "macos")]
     if !s.pinned.get_untracked()
         && !s.file_picking.get()
@@ -596,9 +599,16 @@ fn pump(s: &Rc<State>) {
         let rects = own_rects(s);
         // 没有 shown_at（异常状态）就当刚刚才出现，宁可漏收一次
         let shown = s.shown_at.get().unwrap_or_else(std::time::Instant::now);
+        // 刚弹出的宽限期内不判失焦：托盘那一下可能让前台短暂变化
+        let past_grace = shown.elapsed() > std::time::Duration::from_millis(400);
 
-        if overlay::outside_click(&rects, shown) {
-            log::info!("点到面板外，收起");
+        let clicked_outside = overlay::outside_click(&rects, shown);
+        let switched_app = past_grace && s.frontmost_changed();
+
+        if clicked_outside || switched_app {
+            log::info!(
+                "面板失焦（点到外面或切走 App），收起 clicked={clicked_outside} switched={switched_app}"
+            );
             s.commit_name();
             s.shown_at.set(None);
 

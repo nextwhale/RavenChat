@@ -45,6 +45,8 @@ pub const TR: Tr = Tr {
     action_back: "Retour",
     action_send: "Envoyer",
     action_copy: "Copier",
+    action_copy_path: "Copier le chemin",
+    action_copy_image: "Copier l’image",
     action_url_qr: "URL en code QR",
     action_send_file: "Envoyer un fichier",
     action_screenshot: "Capture d’écran",
