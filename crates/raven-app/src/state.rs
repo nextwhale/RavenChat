@@ -62,6 +62,14 @@ pub struct ReplyRef {
     pub text: String,
 }
 
+/// 右键「URL 转二维码」浮窗：记住是哪条消息，锚点跟着那一行滚动
+#[derive(Debug, Clone, PartialEq)]
+pub struct UrlQrPopup {
+    pub line_id: u64,
+    pub url: String,
+    pub anchor: nsh_core::element::ElementRef,
+}
+
 /// 会话里的一条记录
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatLine {
@@ -242,6 +250,8 @@ pub struct State {
     selection: RefCell<String>,
     /// 当前的回复状态（输入框顶部那条引用）
     pub reply: Signal<Option<ReplyRef>>,
+    /// 右键「URL 转二维码」的浮窗（None = 收起）
+    pub url_qr: Signal<Option<UrlQrPopup>>,
     /// 每个会话各自的输入草稿（切联系人/隐藏面板后回来不丢）
     drafts: RefCell<HashMap<String, String>>,
     /// 每个会话各自的待发图片
@@ -281,6 +291,8 @@ pub struct State {
     drag_peers: RefCell<Vec<Device>>,
     /// 系统文件选择框正开着：它抢走键盘焦点不算「点到别处」，面板别跟着收起
     pub file_picking: Cell<bool>,
+    /// 系统截图工具正开着：同样别因为失焦把聊天面板收起来
+    screenshot_busy: Cell<bool>,
 }
 
 impl State {
@@ -617,6 +629,7 @@ impl State {
             draft: RefCell::new(String::new()),
             selection: RefCell::new(String::new()),
             reply: signal(None),
+            url_qr: signal(None),
             drafts: RefCell::new(HashMap::new()),
             pendings: RefCell::new(HashMap::new()),
             page_prev: RefCell::new(Page::People),
@@ -636,6 +649,7 @@ impl State {
             drag_files: RefCell::new(None),
             drag_peers: RefCell::new(Vec::new()),
             file_picking: Cell::new(false),
+            screenshot_busy: Cell::new(false),
         }
     }
 
@@ -946,6 +960,7 @@ impl State {
 
         self.active.set(Some(device_id.to_owned()));
         self.page.set(Page::Chat);
+        self.url_qr.set(None);
 
         // 换上这个会话自己的草稿；换人必然要重挂输入框（default_value 只在挂载时生效）
         let draft = self.drafts.borrow().get(device_id).cloned().unwrap_or_default();
@@ -1033,6 +1048,7 @@ impl State {
         self.active.set(None);
         self.page.set(Page::People);
         self.reply.set(None);
+        self.url_qr.set(None);
         self.chat_len.set(0);
     }
 
@@ -1106,6 +1122,11 @@ impl State {
         self.selection.replace(text);
     }
 
+    /// 当前选中的文字（右键判断「选中的链接」用）
+    pub fn selected_text(&self) -> String {
+        self.selection.borrow().trim().to_owned()
+    }
+
     /// 右键「复制」：优先复制选中的片段，没选中就复制整条
     pub fn copy_text(&self, whole: &str) {
         let selected = self.selection.borrow().trim().to_owned();
@@ -1116,6 +1137,35 @@ impl State {
         };
 
         drop(nsh_core::element::set_clipboard(text));
+    }
+
+    /// 右键「URL 转二维码」：浮窗锚在原来那条消息行上
+    pub fn show_url_qr(&self, url: String, line_id: u64) {
+        let Some(anchor) = self.line_refs.borrow().get(&line_id).copied() else {
+            return;
+        };
+
+        self.url_qr.set(Some(UrlQrPopup {
+            line_id,
+            url,
+            anchor,
+        }));
+    }
+
+    /// 关掉二维码浮窗；`for_line` 用于消息被删/撤回时只关对应的那个
+    pub fn close_url_qr(&self) {
+        self.url_qr.set(None);
+    }
+
+    pub fn close_url_qr_for(&self, line_id: u64) {
+        if self
+            .url_qr
+            .get_untracked()
+            .as_ref()
+            .is_some_and(|popup| popup.line_id == line_id)
+        {
+            self.url_qr.set(None);
+        }
     }
 
     /// 右键「回复」：记下要引用的消息；图片消息引用成「[图片]」
@@ -1568,6 +1618,14 @@ impl State {
         raven_core::settings::image_cache_dir(&self.settings.borrow().download_dir)
     }
 
+    /// 临时文件目录：received 相邻的 cache/tmp，截图中间产物放这里
+    #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+    pub fn temp_cache_dir(&self) -> std::path::PathBuf {
+        let dir = raven_core::settings::temp_cache_dir(&self.settings.borrow().download_dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
     /// 把收到的图片文件挪进 cache/imgs；挪不动就留在原地（原路径返回）
     fn take_image_into_cache(&self, path: std::path::PathBuf) -> Option<std::path::PathBuf> {
         let dir = self.image_cache_dir();
@@ -1764,6 +1822,17 @@ impl State {
         }
 
         self.pending_images.set(pending);
+    }
+
+    /// 开始一次系统截图：已在截图就忽略重复点击
+    pub fn begin_screenshot(&self) -> bool {
+        !self.screenshot_busy.replace(true)
+    }
+
+    /// 截图结束（成功、取消或失败）：恢复焦点判断，允许下一次截图
+    pub fn end_screenshot(&self) {
+        self.screenshot_busy.set(false);
+        self.file_picking.set(false);
     }
 
     /// 聊天页输入区上方的一次性提示，2.6 秒后自动消失
@@ -2190,6 +2259,8 @@ impl State {
             return;
         }
 
+        self.close_url_qr_for(line_id);
+
         {
             let mut history = self.history.borrow_mut();
 
@@ -2254,6 +2325,8 @@ impl State {
         let Some((device_id, _)) = self.find_line(line_id) else {
             return;
         };
+
+        self.close_url_qr_for(line_id);
 
         {
             let mut history = self.history.borrow_mut();

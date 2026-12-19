@@ -187,13 +187,22 @@ pub fn legacy_download_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// 图片消息缓存目录：收件目录 received 的相邻文件夹 `../cache/imgs`
-pub fn image_cache_dir(download_dir: &Path) -> PathBuf {
+/// 应用缓存根目录：收件目录 received 的相邻文件夹 `../cache`
+pub fn cache_dir(download_dir: &Path) -> PathBuf {
     download_dir
         .parent()
         .unwrap_or(download_dir)
         .join("cache")
-        .join("imgs")
+}
+
+/// 图片消息缓存目录：`../cache/imgs`
+pub fn image_cache_dir(download_dir: &Path) -> PathBuf {
+    cache_dir(download_dir).join("imgs")
+}
+
+/// 临时文件缓存目录：`../cache/tmp`（截图等中间产物放这里）
+pub fn temp_cache_dir(download_dir: &Path) -> PathBuf {
+    cache_dir(download_dir).join("tmp")
 }
 
 /// 常见图片扩展名；命中即按图片消息收发

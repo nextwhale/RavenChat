@@ -401,13 +401,14 @@ fn chat(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
     let ttl_state = s.clone();
     let fav_id = peer_id;
     let fav_name = name.clone();
-    let file_state = s.clone();
+    let tools_state = s.clone();
     let send_state = s.clone();
     let input_state = s.clone();
     let reply_state = s.clone();
     let notice_state = s.clone();
     let list_state = s.clone();
     let drop_state = s.clone();
+    let qr_state = s.clone();
     let scroll_ref = nsh_core::element::element_ref();
     s.register_chat_scroll(scroll_ref.clone());
 
@@ -509,6 +510,7 @@ fn chat(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
+                // 聊天工具入口：点加号展开，截图/发文件等都收在这里
                 .child(
                     view()
                         .w(px(36.0))
@@ -519,8 +521,36 @@ fn chat(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
                         .rounded(px(10.0))
                         .border(px(1.0))
                         .border_color(move || theme::line(dark))
-                        .child(icons::icon(Icon::SendFile, 18.0, theme::muted()))
-                        .on_press(move || file_state.send_file()),
+                        .child(icons::icon(Icon::Plus, 18.0, theme::muted()))
+                        .on_press(move |event: &PressEvent| {
+                            let menu_state = tools_state.clone();
+                            let mut items = Vec::new();
+
+                            // 桌面三端与鸿蒙都有系统截图入口；网页版没有
+                            #[cfg(any(
+                                target_os = "windows",
+                                target_os = "macos",
+                                all(target_os = "linux", not(target_env = "ohos")),
+                                target_env = "ohos"
+                            ))]
+                            items.push(
+                                MenuItem::new(t.action_screenshot)
+                                    .icon(icons::source(
+                                        Icon::Screenshot,
+                                        16.0,
+                                        theme::muted(),
+                                    ))
+                                    .on_select(|| crate::platform::screenshot::take_screenshot()),
+                            );
+
+                            items.push(
+                                MenuItem::new(t.action_send_file)
+                                    .icon(icons::source(Icon::SendFile, 16.0, theme::muted()))
+                                    .on_select(move || menu_state.send_file()),
+                            );
+
+                            let _ = popup_menu_at(items, event.page_position);
+                        }),
                 )
                 .child({
                     let rebuild = input_state;
@@ -685,6 +715,69 @@ fn chat(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
         .on_file_drop(move |event: &FileDropEvent| {
             drop_state.drop_files_on_chat(event.uris.clone());
         })
+        // 右键「URL 转二维码」的浮窗：叠在会话页上，锚在那条消息旁
+        .child(dynamic(move || url_qr_popover(&qr_state)))
+}
+
+/// 浮窗里二维码的边长（逻辑点）
+const URL_QR_SIDE: f32 = 160.0;
+
+/// URL 转二维码的浮窗：贴在消息行旁，点浮窗外或按 Esc 收起
+fn url_qr_popover(s: &Rc<State>) -> AnyElement {
+    let Some(popup) = s.url_qr.get() else {
+        return view().into_element();
+    };
+    let t = tr(s.lang.get());
+    let dark = s.dark.get();
+    let outside = s.clone();
+    let cancel = s.clone();
+
+    let mut card = view()
+        .window_drag(false)
+        .flex_col()
+        .items_center()
+        .gap(px(6.0))
+        .p(px(10.0))
+        .rounded(px(theme::RADIUS_ITEM))
+        .border(px(1.0))
+        .border_color(move || theme::line_hover(dark))
+        .bg(move || theme::panel_bg(dark))
+        .child(
+            text(t.action_url_qr)
+                .text_size(px(theme::FS_SMALL))
+                .text_color(|| theme::muted()),
+        );
+
+    card = match crate::qr::image_source(&popup.url, URL_QR_SIDE) {
+        Some(source) => card.child(
+            view()
+                .p(px(6.0))
+                .rounded(px(6.0))
+                .bg(|| theme::white())
+                .child(image(source).w(px(URL_QR_SIDE)).h(px(URL_QR_SIDE))),
+        ),
+        None => card.child(
+            text(t.qr_failed)
+                .text_size(px(theme::FS_SMALL))
+                .text_color(|| theme::muted()),
+        ),
+    };
+
+    card = card.child(
+        text(ellipsize_by(&popup.url, URL_QR_SIDE))
+            .text_size(px(theme::FS_SMALL - 1.0))
+            .text_color(|| theme::muted()),
+    );
+
+    overlay()
+        .anchor(&popup.anchor)
+        .placement(Placement::Bottom)
+        .align(Align::Center)
+        .offset(px(6.0))
+        .on_press_outside(move |_: &Point<Points>| outside.close_url_qr())
+        .on_cancel(move || cancel.close_url_qr())
+        .child(card)
+        .into_element()
 }
 
 /// 输入区上方的一次性提示条（图片超限等），几秒后自动消失
@@ -1032,10 +1125,21 @@ fn chat_messages(s: &Rc<State>, dark: bool) -> AnyElement {
 
                 let mut items = Vec::new();
 
-                // 第一组：复制（有文字才有）/ 回复
+                // 第一组：复制（有文字才有）/ 二维码（有链接才有）/ 回复
                 if !menu_line.text.is_empty() {
                     items.push(
                         MenuItem::new(t.action_copy).on_select(move || copy_state.copy_text(&copy_text)),
+                    );
+                }
+
+                // 选中文字里有链接就转它，没选中才看整条消息
+                let selected = menu_state.selected_text();
+                if let Some(url) = qr_url(&selected, &menu_line.text) {
+                    let qr_state = menu_state.clone();
+                    let qr_line = menu_line.id;
+                    items.push(
+                        MenuItem::new(t.action_url_qr)
+                            .on_select(move || qr_state.show_url_qr(url.clone(), qr_line)),
                     );
                 }
 
@@ -1319,6 +1423,16 @@ fn find_url(text: &str) -> Option<(usize, usize)> {
     (end > start + 7).then_some((start, end))
 }
 
+/// 右键时决定二维码指向哪个链接：
+/// 有选中文字就只认选中片段，没选中才在整条消息里找
+fn qr_url(selected: &str, whole: &str) -> Option<String> {
+    let selected = selected.trim();
+    let source = if selected.is_empty() { whole } else { selected };
+    let (start, end) = find_url(source)?;
+
+    Some(source[start..end].to_owned())
+}
+
 fn segments(text: &str) -> Vec<Segment<'_>> {
     let mut parts = Vec::new();
     let mut rest = text;
@@ -1512,6 +1626,30 @@ mod tests {
     #[test]
     fn plain_text_has_no_link_segments() {
         assert_eq!(segments("没有链接"), vec![Segment::Text("没有链接")]);
+    }
+
+    #[test]
+    fn qr_url_prefers_the_selected_link() {
+        let whole = "a https://whole.example/x b";
+        let selected = "看 https://picked.example/y 这个";
+
+        assert_eq!(
+            qr_url(selected, whole).as_deref(),
+            Some("https://picked.example/y")
+        );
+    }
+
+    #[test]
+    fn qr_url_falls_back_to_the_whole_message() {
+        assert_eq!(
+            qr_url("  ", "见 https://whole.example/x。").as_deref(),
+            Some("https://whole.example/x")
+        );
+    }
+
+    #[test]
+    fn qr_url_ignores_a_selection_without_a_link() {
+        assert_eq!(qr_url("只是文字", "见 https://whole.example/x"), None);
     }
 
     #[test]
@@ -1805,9 +1943,33 @@ fn setup(s: Rc<State>, t: &'static Tr, dark: bool) -> impl IntoElement {
         .child(widgets::section(t.setup_language_debug))
         .child(lang_trigger(s.clone()))
         .child(widgets::section(t.subnets_title))
-        .child(subnets_trigger(s.clone()));
+        .child(subnets_trigger(s.clone()))
+        .child(developer_row(dark));
 
     scroll().flex_1().child(column)
+}
+
+/// 本项目仓库主页（由 git remote `nextwhale/RavenChat` 得到）
+const REPO_URL: &str = "https://github.com/nextwhale/RavenChat";
+
+/// 设置页底部的开发者信息行：目前只放一个 GitHub 图标，
+/// 点击用系统浏览器打开仓库主页。
+fn developer_row(dark: bool) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .py(px(9.0))
+        .rounded(px(theme::RADIUS_ITEM))
+        .bg(move || theme::surface(dark))
+        .border(px(1.0))
+        .border_color(move || theme::line(dark))
+        .window_drag(false)
+        .on_press(|| {
+            let _ = open_url(REPO_URL);
+        })
+        .child(icons::icon(Icon::Github, 18.0, theme::muted()))
 }
 
 /// 语言行：点开进入独立的语言列表页
@@ -1830,6 +1992,9 @@ fn lang_trigger(s: Rc<State>) -> impl IntoElement {
         .child(
             text(current.native())
                 .flex_1()
+                // 语言名按各自文字书写，但整行统一左对齐：
+                // 默认 Auto 会把阿拉伯语这类 RTL 文本推到右边，物理左对齐避免它独占一行靠右
+                .text_left()
                 .text_size(px(theme::FS_SMALL))
                 .text_color(move || theme::text_color(dark)),
         )
@@ -1914,6 +2079,9 @@ fn lang_page(s: Rc<State>, dark: bool) -> impl IntoElement {
                 .child(
                     text(lang.native())
                         .flex_1()
+                        // 物理左对齐：默认 Auto 会把阿拉伯语这类 RTL 文本推到右边，
+                        // 导致只有它靠右、和其他语言不齐；物理左对齐在 RTL 下也不翻转
+                        .text_left()
                         .text_size(px(theme::FS_SMALL))
                         .text_color(move || {
                             if active {

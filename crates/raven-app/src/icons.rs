@@ -132,6 +132,10 @@ pub enum Icon {
     Pad,
     /// 发送文件（托盘 + 向上箭头，自绘）
     SendFile,
+    /// 系统截图（四角取景框 + 中心快门，自绘）
+    Screenshot,
+    /// 聊天工具入口（加号，自绘）
+    Plus,
     /// 手动重试补发（带缺口的旋转圆环 + 箭头，自绘）
     Retry,
     /// 图片预览：上一张（左箭头）
@@ -140,6 +144,8 @@ pub enum Icon {
     Next,
     /// 钉住主面板（图钉）
     Pin,
+    /// GitHub 仓库链接（自绘官方 mark；MDL2 字体无此字形）
+    Github,
 }
 
 impl Icon {
@@ -170,25 +176,38 @@ impl Icon {
             | Icon::Phone
             | Icon::Pad
             | Icon::SendFile
-            | Icon::Retry => None,
+            | Icon::Screenshot
+            | Icon::Plus
+            | Icon::Retry
+            | Icon::Github => None,
         }
     }
 }
 
-/// 一枚图标，`side` 是界面上的边长（逻辑点）
-pub fn icon(kind: Icon, side: f32, color: Rgba) -> impl IntoElement {
+fn pixels_for(side: f32) -> u32 {
     let dpr = displays()
         .first()
         .map(|display| display.scale_factor)
         .filter(|scale| *scale > 0.0)
         .unwrap_or(1.0);
 
-    let pixels = (side * dpr * SUPERSAMPLE).round().max(1.0) as u32;
+    (side * dpr * SUPERSAMPLE).round().max(1.0) as u32
+}
+
+/// 一枚图标，`side` 是界面上的边长（逻辑点）
+pub fn icon(kind: Icon, side: f32, color: Rgba) -> impl IntoElement {
+    let pixels = pixels_for(side);
     let rgba = bitmap(kind, pixels, color);
 
     image(ImageSrc::rgba(pixels, pixels, rgba).size(size(px(side), px(side))))
         .w(px(side))
         .h(px(side))
+}
+
+/// 给原生菜单项用的图标源（MenuItem::icon 只收 ImageSrc，不收元素）
+pub fn source(kind: Icon, side: f32, color: Rgba) -> ImageSrc {
+    let pixels = pixels_for(side);
+    ImageSrc::rgba(pixels, pixels, bitmap(kind, pixels, color))
 }
 
 thread_local! {
@@ -499,6 +518,43 @@ fn from_vector(kind: Icon, side: u32, color: Rgba) -> Vec<u8> {
                 pixmap.stroke_path(&path, &paint, &stroke, t, None);
             }
         }
+        // 系统截图：四角取景框 + 中间快门圆点
+        Icon::Screenshot => {
+            for path in [
+                line(4.0, 9.0, 4.0, 4.0),
+                line(4.0, 4.0, 9.0, 4.0),
+                line(15.0, 4.0, 20.0, 4.0),
+                line(20.0, 4.0, 20.0, 9.0),
+                line(20.0, 15.0, 20.0, 20.0),
+                line(20.0, 20.0, 15.0, 20.0),
+                line(9.0, 20.0, 4.0, 20.0),
+                line(4.0, 20.0, 4.0, 15.0),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                pixmap.stroke_path(&path, &paint, &stroke, t, None);
+            }
+
+            let mut shutter = PathBuilder::new();
+            shutter.move_to(15.0, 12.0);
+            shutter.line_to(12.0, 15.0);
+            shutter.line_to(9.0, 12.0);
+            shutter.line_to(12.0, 9.0);
+            shutter.close();
+            if let Some(path) = shutter.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke, t, None);
+            }
+        }
+        // 聊天工具入口：加号
+        Icon::Plus => {
+            for path in [line(12.0, 6.0, 12.0, 18.0), line(6.0, 12.0, 18.0, 12.0)]
+                .into_iter()
+                .flatten()
+            {
+                pixmap.stroke_path(&path, &paint, &stroke, t, None);
+            }
+        }
         Icon::Pc => {
             let mut builder = PathBuilder::new();
             builder.move_to(4.0, 5.0);
@@ -635,6 +691,42 @@ fn from_vector(kind: Icon, side: u32, color: Rgba) -> Vec<u8> {
                 pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
             }
         }
+        // GitHub 官方 mark（simpleicons 单一轮廓，24 视图、实心填充）：
+        // Cat 字形 MDL2 没收录，且本构建未开 svg feature，故按官方 path 自绘。
+        // 坐标由 SVG 的 C/c 命令展开成绝对三次贝塞尔，起点终点都在 (12, .297)。
+        Icon::Github => {
+            let mut builder = PathBuilder::new();
+            builder.move_to(12.0, 0.297);
+            builder.cubic_to(5.37, 0.297, 0.0, 5.67, 0.0, 12.297);
+            builder.cubic_to(0.0, 17.6, 3.438, 22.097, 8.205, 23.682);
+            builder.cubic_to(8.805, 23.795, 9.025, 23.424, 9.025, 23.105);
+            builder.cubic_to(9.025, 22.82, 9.015, 22.065, 9.01, 21.065);
+            builder.cubic_to(5.672, 21.789, 4.968, 19.455, 4.968, 19.455);
+            builder.cubic_to(4.422, 18.07, 3.633, 17.7, 3.633, 17.7);
+            builder.cubic_to(2.546, 16.956, 3.717, 16.971, 3.717, 16.971);
+            builder.cubic_to(4.922, 17.055, 5.555, 18.207, 5.555, 18.207);
+            builder.cubic_to(6.625, 20.042, 8.364, 19.512, 9.05, 19.205);
+            builder.cubic_to(9.158, 18.429, 9.467, 17.9, 9.81, 17.6);
+            builder.cubic_to(7.145, 17.3, 4.344, 16.268, 4.344, 11.67);
+            builder.cubic_to(4.344, 10.36, 4.809, 9.29, 5.579, 8.45);
+            builder.cubic_to(5.444, 8.147, 5.039, 6.927, 5.684, 5.274);
+            builder.cubic_to(5.684, 5.274, 6.689, 4.952, 8.984, 6.504);
+            builder.cubic_to(9.944, 6.237, 10.964, 6.105, 11.984, 6.099);
+            builder.cubic_to(13.004, 6.105, 14.024, 6.237, 14.984, 6.504);
+            builder.cubic_to(17.264, 4.952, 18.269, 5.274, 18.269, 5.274);
+            builder.cubic_to(18.914, 6.927, 18.509, 8.147, 18.389, 8.45);
+            builder.cubic_to(19.154, 9.29, 19.619, 10.36, 19.619, 11.67);
+            builder.cubic_to(19.619, 16.28, 16.814, 17.295, 14.144, 17.59);
+            builder.cubic_to(14.564, 17.95, 14.954, 18.686, 14.954, 19.81);
+            builder.cubic_to(14.954, 21.416, 14.939, 22.706, 14.939, 23.096);
+            builder.cubic_to(14.939, 23.411, 15.149, 23.786, 15.764, 23.666);
+            builder.cubic_to(20.565, 22.092, 24.0, 17.592, 24.0, 12.297);
+            builder.cubic_to(24.0, 5.67, 18.627, 0.297, 12.0, 0.297);
+
+            if let Some(path) = builder.finish() {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+            }
+        }
     }
 
     straight(&pixmap)
@@ -729,7 +821,7 @@ fn unpremultiply(value: u8, alpha: u8) -> u8 {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 15] = [
+    const ALL: [Icon; 18] = [
         Icon::Send,
         Icon::File,
         Icon::Star,
@@ -743,8 +835,11 @@ mod tests {
         Icon::Phone,
         Icon::Pad,
         Icon::SendFile,
+        Icon::Screenshot,
+        Icon::Plus,
         Icon::Retry,
         Icon::Pin,
+        Icon::Github,
     ];
 
     fn white() -> Rgba {

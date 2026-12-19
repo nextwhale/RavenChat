@@ -5,6 +5,7 @@
 //! 非不透明的 AppKit 窗口 + 定时器。
 
 pub mod overlay;
+pub mod screenshot;
 
 /// 前台窗口是不是别的进程的（用来收起自己的弹窗，不依赖焦点事件）
 #[cfg(target_os = "windows")]
