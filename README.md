@@ -6,7 +6,7 @@ Chat and send files between **your own devices on your own network** — built a
 - **No sign-up, ever** — no registration, no email, no phone number, no invite code, no subscription. Download it, run it, start chatting.
 - **Your data is yours** — messages, contacts and received files stay on your own disk (the chat database is encrypted there). Nothing is uploaded anywhere, and there is no telemetry.
 
-**Runs on** Windows · macOS (Apple Silicon) · Linux and HarmonyOS, and chats with phones and tablets through a browser page (scan the QR code, nothing to install). Every client speaks the same protocol, so Windows ↔ macOS ↔ Linux ↔ HarmonyOS ↔ phone browser all interoperate on one LAN.
+**Runs on** Windows · macOS (Apple Silicon and Intel) · Linux and HarmonyOS, and chats with phones and tablets through a browser page (scan the QR code, nothing to install). Every client speaks the same protocol, so Windows ↔ macOS ↔ Linux ↔ HarmonyOS ↔ phone browser all interoperate on one LAN.
 
 **English** · [中文](README_zh.md)
 
@@ -139,12 +139,13 @@ Language tags for `--lang=`: `zh-Hans` `zh-Hant` `en` `ja` `ko` `es` `pt` `fr` `
 
 | Platform | Artifact |
 | --- | --- |
-| Windows x64 | `RavenChat-0.0.1-windows-x64.exe` |
-| macOS (Apple Silicon) | `RavenChat-0.0.1-macos-arm64` |
-| Linux x64 (GTK4 required) | `RavenChat-0.0.1-linux-x64` |
+| Windows x64 | `RavenChat-0.0.1-windows-x64.zip` (contains `RavenChat.exe`) |
+| macOS (Apple Silicon) | `RavenChat-0.0.1-macos-arm64.zip` (contains `RavenChat.app`) |
+| macOS (Intel) | `RavenChat-0.0.1-macos-x64.zip` (contains `RavenChat.app`) |
+| Linux x64 (GTK4 required) | `RavenChat-0.0.1-linux-x64.tar.gz` (contains `RavenChat`) |
 | HarmonyOS arm64 | `RavenChat-0.0.1-harmonyos-arm64-unsigned.hap` (unsigned — re-sign before installing) |
 
-Grab the file for your platform from [Releases](https://github.com/nextwhale/RavenChat/releases) — no installer needed for the desktop builds.
+Download and extract the archive for your platform from [Releases](https://github.com/nextwhale/RavenChat/releases) — no installer needed for the desktop builds: drag `RavenChat.app` to Applications on macOS, double-click `RavenChat.exe` on Windows, or run the extracted `RavenChat` on Linux.
 
 The HarmonyOS package is shipped **unsigned**: it cannot be installed as-is. Open it in DevEco Studio and sign it with your own certificate/profile, or sign it with the `hvigor`/`hapsigner` toolchain before `hdc install`.
 

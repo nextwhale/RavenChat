@@ -6,7 +6,7 @@
 - **永远无需注册**：不要账号、不要邮箱、不要手机号、不要邀请码、不订阅。下载、运行、直接开聊。
 - **数据是你的**：消息、联系人、收到的文件都只落在你自己的磁盘上（会话库还是加密落盘的）。不上传、不埋点、不存副本。
 
-**支持的系统与设备端**：Windows · macOS（Apple Silicon）· Linux · HarmonyOS 客户端，以及手机 / 平板上的浏览器网页版（扫码打开，免安装 App）。这几类设备端跑的是同一套协议，同一局域网内 Windows ↔ macOS ↔ Linux ↔ 鸿蒙 ↔ 手机浏览器都能互相聊天、互发文件。
+**支持的系统与设备端**：Windows · macOS（Apple Silicon / Intel）· Linux · HarmonyOS 客户端，以及手机 / 平板上的浏览器网页版（扫码打开，免安装 App）。这几类设备端跑的是同一套协议，同一局域网内 Windows ↔ macOS ↔ Linux ↔ 鸿蒙 ↔ 手机浏览器都能互相聊天、互发文件。
 
 [English](README.md) · **中文**
 
@@ -139,12 +139,13 @@ flowchart LR
 
 | 平台 | 产物 |
 | --- | --- |
-| Windows x64 | `RavenChat-0.0.1-windows-x64.exe` |
-| macOS (Apple Silicon) | `RavenChat-0.0.1-macos-arm64` |
-| Linux x64（需 GTK4） | `RavenChat-0.0.1-linux-x64` |
+| Windows x64 | `RavenChat-0.0.1-windows-x64.zip`（内含 `RavenChat.exe`） |
+| macOS (Apple Silicon) | `RavenChat-0.0.1-macos-arm64.zip`（内含 `RavenChat.app`） |
+| macOS (Intel) | `RavenChat-0.0.1-macos-x64.zip`（内含 `RavenChat.app`） |
+| Linux x64（需 GTK4） | `RavenChat-0.0.1-linux-x64.tar.gz`（内含 `RavenChat`） |
 | 鸿蒙 HarmonyOS arm64 | `RavenChat-0.0.1-harmonyos-arm64-unsigned.hap`（未签名，安装前需自行签名） |
 
-到 [Releases](https://github.com/nextwhale/RavenChat/releases) 下载对应文件即可，桌面端免安装。
+到 [Releases](https://github.com/nextwhale/RavenChat/releases) 下载对应压缩包并解压，桌面端免安装：macOS 把 `RavenChat.app` 拖到「应用程序」，Windows 双击 `RavenChat.exe`，Linux 运行解压出的 `RavenChat`。
 
 鸿蒙安装包是 **未签名** 的 HAP，不能直接安装：请在 DevEco Studio 里用自己的证书/Profile 重新签名，或用 `hvigor`/`hapsigner` 签名后再 `hdc install`。
 
