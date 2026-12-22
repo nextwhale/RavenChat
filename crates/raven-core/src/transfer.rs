@@ -483,6 +483,35 @@ fn handle(
             let body = format!(r#"{{"ok":true,"seq":{seq}}}"#);
             respond(&mut stream, 200, "application/json", body.as_bytes(), None);
         }
+        // 桌面→网页：图片先存进宿主内存，再往暂存箱塞一条 kind=image 的消息
+        // （text 是取图凭据，浏览器拿到后走 GET /api/image 取原图）
+        ("POST", "/api/image") => {
+            let id = request.query("id").unwrap_or_default();
+            let mid = request.query("mid").unwrap_or_default();
+            let from = request.query("from").unwrap_or_else(|| "电脑".to_owned());
+            let name = request.query("name").unwrap_or_default();
+
+            if id.is_empty() || request.body.is_empty() {
+                respond(&mut stream, 400, "application/json", br#"{"ok":false}"#, None);
+                return;
+            }
+
+            let token = web.store_image(request.body, image_mime(&name));
+            let seq = web.push_image(&id, &mid, from, token);
+            let body = format!(r#"{{"ok":true,"seq":{seq}}}"#);
+            respond(&mut stream, 200, "application/json", body.as_bytes(), None);
+        }
+        // 网页端按凭据取图：原样回二进制，带正确的 Content-Type
+        ("GET", "/api/image") => {
+            let token = request.query("id").unwrap_or_default();
+
+            match web.image(&token) {
+                Some((bytes, content_type)) => {
+                    respond(&mut stream, 200, &content_type, &bytes, None);
+                }
+                None => respond(&mut stream, 404, "text/plain; charset=utf-8", b"not found", None),
+            }
+        }
         ("GET", "/api/poll") => {
             let id = request.query("id").unwrap_or_default();
             let since = request
@@ -507,10 +536,11 @@ fn handle(
                     };
 
                     format!(
-                        r#"{{"id":"{}","from":"{}","text":"{}"}}"#,
+                        r#"{{"id":"{}","from":"{}","text":"{}","kind":"{}"}}"#,
                         json_escape(&msg.id),
                         json_escape(&msg.from),
-                        json_escape(&text)
+                        json_escape(&text),
+                        json_escape(&msg.kind)
                     )
                 })
                 .collect();
@@ -716,6 +746,22 @@ pub fn pending(offers: &Offers) -> Vec<Offer> {
         .filter(|item| item.state == Decision::Pending && item.at.elapsed() < OFFER_TTL)
         .cloned()
         .collect()
+}
+
+/// 图片扩展名 → Content-Type；认不出的按 PNG 回
+fn image_mime(name: &str) -> &'static str {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        _ => "image/png",
+    }
 }
 
 /// 去掉路径分隔符，别让外部写到自己想写的地方
@@ -1044,6 +1090,34 @@ pub fn send_text_web(
 
     let reply = exchange(addr, port, request.as_bytes())?;
 
+    json_num(&reply, "seq").ok_or_else(|| std::io::Error::other("宿主没有返回序号"))
+}
+
+/// 桌面→网页设备：把图片上传到宿主，宿主存图后往暂存箱塞一条 kind=image 的消息。
+/// 返回宿主分配的序号，配合 `query_acked` 判断是否已被取走
+pub fn send_image_web(
+    addr: &str,
+    port: u16,
+    web_id: &str,
+    mid: &str,
+    from: &str,
+    name: &str,
+    path: &Path,
+) -> std::io::Result<u64> {
+    let bytes = std::fs::read(path)?;
+    let mut request = format!(
+        "POST /api/image?id={}&mid={}&from={}&name={} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        percent_encode(web_id),
+        percent_encode(mid),
+        percent_encode(from),
+        percent_encode(name),
+        bytes.len()
+    )
+    .into_bytes();
+
+    request.extend_from_slice(&bytes);
+
+    let reply = exchange(addr, port, &request)?;
     json_num(&reply, "seq").ok_or_else(|| std::io::Error::other("宿主没有返回序号"))
 }
 
@@ -1510,6 +1584,47 @@ mod tests {
         let reply2 = exchange("127.0.0.1", port, again.as_bytes()).unwrap();
 
         assert!(!reply2.contains("你好手机"));
+    }
+
+    #[test]
+    fn web_image_push_poll_roundtrip() {
+        let port = free_port();
+        let dir = tempfile::tempdir().unwrap();
+        let hub = WebHub::new();
+        let _server = serve(
+            inbox(),
+            offers(),
+            hub.clone(),
+            mirror(),
+            dir.path().join("downloads"),
+            port,
+            None,
+            "dev-host".to_owned(),
+            Arc::new(|_: &str| None::<String>),
+            no_fav(),
+        )
+        .unwrap();
+
+        let src = dir.path().join("照片.png");
+        std::fs::write(&src, b"\x89PNG\r\n\x1a\nfake").unwrap();
+
+        let seq =
+            send_image_web("127.0.0.1", port, "web-abc", "m-9", "客厅台式", "照片.png", &src)
+                .unwrap();
+        assert_eq!(seq, 1);
+
+        let poll = "GET /api/poll?id=web-abc&since=0 HTTP/1.1\r\nHost: x\r\n\r\n";
+        let reply = exchange("127.0.0.1", port, poll.as_bytes()).unwrap();
+
+        assert!(reply.contains("\"kind\":\"image\""), "{reply}");
+
+        let token = json_field(&reply, "text").expect("poll 要带取图凭据");
+        let get = format!("GET /api/image?id={token} HTTP/1.1\r\nHost: x\r\n\r\n");
+        let reply = exchange("127.0.0.1", port, get.as_bytes()).unwrap();
+
+        assert!(reply.contains("200 OK"), "{reply}");
+        assert!(reply.contains("image/png"), "{reply}");
+        assert!(reply.contains("fake"), "取回的应是原图字节");
     }
 
     #[test]

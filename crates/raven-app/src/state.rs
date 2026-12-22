@@ -103,6 +103,8 @@ struct PendingAck {
     mid: String,
     from: String,
     text: String,
+    /// 图片消息的落盘路径（补发时重传图片；文字消息为 None）
+    image: Option<std::path::PathBuf>,
     /// 已自动重试的次数
     attempts: u8,
     /// 本轮计时起点
@@ -524,14 +526,34 @@ impl State {
 
                         if ack.attempts == 0 {
                             // 超时未达：同 id 补发一次，手机侧按 id 去重不会重复上屏
-                            match raven_core::transfer::send_text_web(
-                                &ack.ip,
-                                ack.port,
-                                &ack.web_id,
-                                &ack.mid,
-                                &ack.from,
-                                &ack.text,
-                            ) {
+                            let resent = match &ack.image {
+                                Some(path) => {
+                                    let name = path
+                                        .file_name()
+                                        .map(|name| name.to_string_lossy().to_string())
+                                        .unwrap_or_default();
+
+                                    raven_core::transfer::send_image_web(
+                                        &ack.ip,
+                                        ack.port,
+                                        &ack.web_id,
+                                        &ack.mid,
+                                        &ack.from,
+                                        &name,
+                                        path,
+                                    )
+                                }
+                                None => raven_core::transfer::send_text_web(
+                                    &ack.ip,
+                                    ack.port,
+                                    &ack.web_id,
+                                    &ack.mid,
+                                    &ack.from,
+                                    &ack.text,
+                                ),
+                            };
+
+                            match resent {
                                 Ok(seq) => {
                                     log::info!("{}/{} 未确认送达，补发一次", ack.web_id, ack.mid);
                                     ack.seq = seq;
@@ -2101,10 +2123,47 @@ impl State {
             };
 
             match file {
-                // 网页设备只能收文字：文件没有落盘通道，直接判失败
-                Some(_) if web => {
-                    log::info!("{web_id} 是网页设备，收不了文件");
-                    done(LineStatus::Failed);
+                // 网页设备：图片走宿主中转（/api/image 存图 + 暂存箱下发）；
+                // 普通文件没有落盘通道，仍然判失败
+                Some(path) if web => {
+                    if !raven_core::settings::is_image_path(&path) {
+                        log::info!("{web_id} 是网页设备，收不了普通文件");
+                        done(LineStatus::Failed);
+                        return;
+                    }
+
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "image.png".to_owned());
+
+                    match raven_core::transfer::send_image_web(
+                        &ip, port, &web_id, &mid, &from, &name, &path,
+                    ) {
+                        Ok(seq) => {
+                            if let Ok(mut map) = pending.lock() {
+                                map.insert(
+                                    line_id,
+                                    PendingAck {
+                                        ip,
+                                        port,
+                                        web_id,
+                                        seq,
+                                        mid,
+                                        from,
+                                        text: String::new(),
+                                        image: Some(path),
+                                        attempts: 0,
+                                        since: std::time::Instant::now(),
+                                    },
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            log::warn!("发给 {web_id} 图片失败：{err}");
+                            done(LineStatus::Failed);
+                        }
+                    }
                 }
                 Some(path) => {
                     let status =
@@ -2144,6 +2203,7 @@ impl State {
                                             mid,
                                             from,
                                             text,
+                                            image: None,
                                             attempts: 0,
                                             since: std::time::Instant::now(),
                                         },

@@ -262,6 +262,7 @@
     border: 1px solid var(--line);
   }
   .row.out .bub { background: var(--out); border-color: #35683e; }
+  .bub .img-msg { display: block; max-width: 100%; max-height: 280px; border-radius: 10px; cursor: zoom-in; }
   .m-st { margin-left: 7px; font-size: 12px; vertical-align: 1px; }
   .m-st.sent { color: #2fb56b; }
   .m-st.sending { color: #9aa0a6; }
@@ -483,6 +484,8 @@
       fileDone: '「{n}」已传到电脑',
       fileFail: '「{n}」失败：',
       fileLost: '页面刷新后文件内容已丢失，请重新选择发送',
+      imgTag: '[图片]',
+      imgExpired: '图片已过期，请让电脑重发',
       retryFail: '发送失败：',
       emptyMsgs: '还没有消息，发一条试试',
       retry: '重试',
@@ -532,6 +535,8 @@
       fileDone: '"{n}" delivered to PC',
       fileFail: '"{n}" failed: ',
       fileLost: 'File lost after page refresh, please re-send',
+      imgTag: '[Image]',
+      imgExpired: 'Image expired — ask the PC to send it again',
       retryFail: 'Send failed: ',
       emptyMsgs: 'No messages yet — send one',
       retry: 'Retry',
@@ -1102,8 +1107,9 @@
         '<div class="c-body"><div class="c-name"></div><div class="c-prev"></div></div>' +
         '<div class="c-time">' + fmtTime(last.at) + '</div>';
       cell.querySelector('.c-name').textContent = s.name || id.slice(0, 8);
+      const preview = last.kind === 'image' ? t('imgTag') : last.text;
       cell.querySelector('.c-prev').textContent =
-        (last.kind === 'file' ? '📎 ' : '') + (last.out ? t('me') : '') + last.text;
+        (last.kind === 'file' ? '📎 ' : '') + (last.out ? t('me') : '') + preview;
       cell.onclick = () => openChat(id);
       convsEl.appendChild(cell);
     }
@@ -1182,7 +1188,20 @@
         '<div class="bub"></div>';
       const bub = row.querySelector('.bub');
 
-      if (line.kind === 'file') {
+      if (line.kind === 'image') {
+        // 图片消息：src 指向宿主的 /api/image，点开看大图
+        const img = document.createElement('img');
+        img.className = 'img-msg';
+        img.src = line.src;
+        img.alt = t('imgTag');
+        img.loading = 'lazy';
+        img.onclick = () => window.open(line.src, '_blank');
+        img.onerror = () => {
+          img.onerror = null;
+          img.replaceWith(document.createTextNode(t('imgExpired')));
+        };
+        bub.appendChild(img);
+      } else if (line.kind === 'file') {
         // 文件消息：附件图标 + 文件名 + 状态
         bub.innerHTML = '<span class="f-ic">📎</span><span class="f-nm"></span><span class="m-st"></span>';
         bub.querySelector('.f-nm').textContent = line.name || line.text;
@@ -1390,13 +1409,28 @@
           const key = hit ? hit.id : 'n:' + m.from;
 
           if (hit) session(key, hit.name, hit.platform);
-          addLine(key, {
-            out: false,
-            kind: 'text',
-            text: await openText(m.text),
-            st: 'sent',
-            at: Date.now()
-          });
+
+          const text = await openText(m.text);
+
+          if (m.kind === 'image') {
+            // 图片消息：text 是宿主给的取图凭据
+            addLine(key, {
+              out: false,
+              kind: 'image',
+              text: '',
+              src: '/api/image?id=' + encodeURIComponent(text),
+              st: 'sent',
+              at: Date.now()
+            });
+          } else {
+            addLine(key, {
+              out: false,
+              kind: 'text',
+              text,
+              st: 'sent',
+              at: Date.now()
+            });
+          }
           fresh += 1;
         }
 

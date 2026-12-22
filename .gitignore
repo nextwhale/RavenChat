@@ -7,11 +7,16 @@ Cargo.lock
 
 .screenshots/
 
+# logs / temp
+*.log
+*.raven_tmp
+
 # agents
 .claude
 .codex
 .workbuddy-ai
 .trae
+.trae-html-share-packages
 
 
 # nshm（HarmoneyOS）build cache

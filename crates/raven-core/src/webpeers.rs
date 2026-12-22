@@ -4,6 +4,7 @@
 //! 宿主还替网页设备暂存别人发来的消息（outbox），手机轮询取走。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,10 @@ use raven_proto::WebPeer;
 pub const ALIVE: Duration = Duration::from_secs(20);
 /// 每台手机最多暂存的消息条数
 const MAX_BOX: usize = 100;
+/// 宿主内存里最多同时留多少张待取图片
+const MAX_IMAGES: usize = 24;
+/// 图片在宿主内存里保留多久（超时后轮询消息里只剩失效凭据）
+const IMAGE_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// 别人发给某台网页设备的一条消息
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +27,15 @@ pub struct Pushed {
     pub id: String,
     pub from: String,
     pub text: String,
+    /// `text` = 文字消息；`image` 时 `text` 是取图凭据（/api/image?id=...）
+    pub kind: String,
+}
+
+/// 宿主替网页设备暂存的图片：轮询只下发凭据，浏览器再按凭据取图
+struct StoredImage {
+    bytes: Vec<u8>,
+    content_type: String,
+    at: Instant,
 }
 
 #[derive(Default)]
@@ -33,6 +47,8 @@ struct Inner {
     acked: HashMap<String, u64>,
     /// web id → 浏览器的 X25519 公钥（hex）：收发文字用它做端到端加密；老页面没有
     pks: HashMap<String, String>,
+    /// 取图凭据 → 图片
+    images: HashMap<String, StoredImage>,
 }
 
 /// 克隆便宜：内部是 Arc
@@ -91,8 +107,17 @@ impl WebHub {
         inner.pks.get(id).cloned()
     }
 
-    /// 替某台网页设备暂存一条消息，返回分配的序号；`mid` 是发送端的消息 id，可为空
+    /// 替某台网页设备暂存一条文字消息，返回分配的序号；`mid` 是发送端的消息 id，可为空
     pub fn push(&self, id: &str, mid: &str, from: String, text: String) -> u64 {
+        self.push_msg(id, mid, from, text, "text")
+    }
+
+    /// 替某台网页设备暂存一条图片消息：`token` 是 `store_image` 返回的取图凭据
+    pub fn push_image(&self, id: &str, mid: &str, from: String, token: String) -> u64 {
+        self.push_msg(id, mid, from, token, "image")
+    }
+
+    fn push_msg(&self, id: &str, mid: &str, from: String, text: String, kind: &str) -> u64 {
         let Ok(mut inner) = self.inner.lock() else {
             return 0;
         };
@@ -105,6 +130,7 @@ impl WebHub {
             id: mid.to_owned(),
             from,
             text,
+            kind: kind.to_owned(),
         });
 
         if entry.1.len() > MAX_BOX {
@@ -112,6 +138,58 @@ impl WebHub {
         }
 
         seq
+    }
+
+    /// 存一张待网页设备取走的图片，返回取图凭据；超量/超时自动清掉旧图
+    pub fn store_image(&self, bytes: Vec<u8>, content_type: &str) -> String {
+        static NEXT_IMAGE: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_IMAGE.fetch_add(1, Ordering::Relaxed);
+        let token = format!("{:x}-{:x}", std::process::id(), seq);
+
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.images.retain(|_, img| img.at.elapsed() < IMAGE_TTL);
+
+            if inner.images.len() >= MAX_IMAGES {
+                if let Some(oldest) = inner
+                    .images
+                    .iter()
+                    .min_by_key(|(_, img)| img.at)
+                    .map(|(key, _)| key.clone())
+                {
+                    inner.images.remove(&oldest);
+                }
+            }
+
+            inner.images.insert(
+                token.clone(),
+                StoredImage {
+                    bytes,
+                    content_type: content_type.to_owned(),
+                    at: Instant::now(),
+                },
+            );
+        }
+
+        token
+    }
+
+    /// 按凭据取图；不存在或已过期返回 None
+    pub fn image(&self, token: &str) -> Option<(Vec<u8>, String)> {
+        let mut inner = self.inner.lock().ok()?;
+        let expired = inner
+            .images
+            .get(token)
+            .is_some_and(|img| img.at.elapsed() >= IMAGE_TTL);
+
+        if expired {
+            inner.images.remove(token);
+            return None;
+        }
+
+        inner
+            .images
+            .get(token)
+            .map(|img| (img.bytes.clone(), img.content_type.clone()))
     }
 
     /// 手机轮询：取回 seq 大于 since 的消息，并带上最新序号；取走即视为送达
@@ -204,6 +282,26 @@ mod tests {
         assert!(hub.acked("web-1") >= seq, "取走后 acked 要跟上");
         hub.poll("web-2", 0);
         assert_eq!(hub.acked("web-2"), 0);
+    }
+
+    #[test]
+    fn image_push_poll_roundtrip() {
+        let hub = WebHub::new();
+        let token = hub.store_image(b"png-bytes".to_vec(), "image/png");
+
+        let seq = hub.push_image("web-1", "m-9", "客厅台式".into(), token.clone());
+
+        let (next, msgs) = hub.poll("web-1", 0);
+
+        assert_eq!(next, seq);
+        assert_eq!(msgs[0].kind, "image");
+        assert_eq!(msgs[0].text, token);
+
+        let (bytes, content_type) = hub.image(&token).unwrap();
+
+        assert_eq!(bytes, b"png-bytes");
+        assert_eq!(content_type, "image/png");
+        assert!(hub.image("nope").is_none());
     }
 
     #[test]
